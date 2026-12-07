@@ -8,6 +8,7 @@ import {
   Loader2,
   PlusCircle,
   RefreshCw,
+  Sparkles,
   Sprout,
   Trash2,
   X,
@@ -21,6 +22,7 @@ import {
 import { formatTodaySpecimenDate } from "@/lib/image";
 import type {
   CollectedEntry,
+  DevMockAiMode,
   FlowerSighting,
   FlowerSpecies,
 } from "@/types/flower";
@@ -38,10 +40,20 @@ interface DevSandboxDrawerProps {
   activeMonth: number;
   isMonthOverridden: boolean;
   inMapView?: boolean;
+  devMockAiMode: DevMockAiMode;
+  onSelectMockAiMode: (mode: DevMockAiMode) => void;
   onSelectMonth: (month: number | null) => void;
   onFeedTestFile: (file: File) => Promise<void>;
   onDbChanged: (notice: string) => Promise<void>;
 }
+
+const MOCK_AI_MODES: { id: DevMockAiMode; label: string }[] = [
+  { id: "off", label: "真实 API" },
+  { id: "preset-high", label: "秒认预设花" },
+  { id: "uncertain-candidates", label: "拿不准3候选" },
+  { id: "unlisted-ex", label: "新发现 EX" },
+  { id: "non-flower", label: "非花卉" },
+];
 
 const MOCK_CAMPUS_SPOTS = [
   { city: "杭州", locationNote: "图书馆东侧草坪", lat: 30.3025, lng: 120.0865 },
@@ -142,6 +154,8 @@ export function DevSandboxDrawer({
   activeMonth,
   isMonthOverridden,
   inMapView = false,
+  devMockAiMode,
+  onSelectMockAiMode,
   onSelectMonth,
   onFeedTestFile,
   onDbChanged,
@@ -150,20 +164,37 @@ export function DevSandboxDrawer({
   const [photos, setPhotos] = useState<LocalTestPhoto[]>([]);
   const [folderPath, setFolderPath] = useState("test-photos/");
   const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [apiStatus, setApiStatus] = useState<{
+    configured: boolean;
+    provider: string;
+    model: string;
+  } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const fetchTestPhotos = useCallback(async () => {
     setLoadingPhotos(true);
     try {
-      const res = await fetch("/api/dev/test-photos", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        folderPath?: string;
-        files?: LocalTestPhoto[];
-      };
-      if (data.folderPath) setFolderPath(data.folderPath);
-      setPhotos(data.files ?? []);
+      const [photosRes, apiRes] = await Promise.all([
+        fetch("/api/dev/test-photos", { cache: "no-store" }),
+        fetch("/api/identify", { cache: "no-store" }),
+      ]);
+      if (photosRes.ok) {
+        const data = (await photosRes.json()) as {
+          folderPath?: string;
+          files?: LocalTestPhoto[];
+        };
+        if (data.folderPath) setFolderPath(data.folderPath);
+        setPhotos(data.files ?? []);
+      }
+      if (apiRes.ok) {
+        const statusData = (await apiRes.json()) as {
+          configured: boolean;
+          provider: string;
+          model: string;
+        };
+        setApiStatus(statusData);
+      }
     } catch {
       // ignore
     } finally {
@@ -360,13 +391,18 @@ export function DevSandboxDrawer({
         className={`fixed right-3 z-30 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors sm:top-auto sm:right-5 sm:bottom-5 ${
           inMapView ? "top-[16.25rem]" : "bottom-20"
         } ${
-          isMonthOverridden
+          isMonthOverridden || devMockAiMode !== "off"
             ? "border-ochre bg-sheet text-ochre hover:bg-mount"
             : "border-line-strong bg-sheet/95 text-ink-muted hover:border-moss hover:text-ink"
         }`}
       >
         <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.7} />
         <span>实验台</span>
+        {devMockAiMode !== "off" && (
+          <span className="rounded bg-ochre/12 px-1.5 py-0.5 text-[10px]">
+            模拟AI
+          </span>
+        )}
         {isMonthOverridden && (
           <span className="rounded bg-ochre/12 px-1.5 py-0.5 text-[10px] tabular-nums">
             {activeMonth}月
@@ -481,6 +517,72 @@ export function DevSandboxDrawer({
                     ))}
                   </div>
                 )}
+              </section>
+
+              {/* 1.5 AI 识花模式与后端状态 */}
+              <section className="border-t border-line pt-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
+                    <Sparkles
+                      className="h-3.5 w-3.5 text-moss"
+                      strokeWidth={1.7}
+                    />
+                    <span>AI 识花模式</span>
+                  </h3>
+                  {apiStatus && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        apiStatus.configured
+                          ? "bg-moss/12 text-moss"
+                          : "bg-ochre/12 text-ochre"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          apiStatus.configured ? "bg-moss" : "bg-ochre"
+                        }`}
+                      />
+                      <span>
+                        {apiStatus.configured ? "Key 已就绪" : "未填 Key"}
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {apiStatus && (
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    当前后端：{apiStatus.provider} ·{" "}
+                    <code className="rounded bg-paper px-1 py-0.5 font-mono text-[10px] text-ink">
+                      {apiStatus.model}
+                    </code>
+                  </p>
+                )}
+
+                <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                  选「真实 API」走 `.env.local` 里的模型；选下方模拟项可零费用测完 4 种界面分支。
+                </p>
+
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {MOCK_AI_MODES.map((m) => {
+                    const active = devMockAiMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onSelectMockAiMode(m.id)}
+                        className={`h-8 cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
+                          active
+                            ? m.id === "off"
+                              ? "border-moss bg-moss text-sheet"
+                              : "border-ochre bg-ochre text-sheet"
+                            : "border-line bg-paper text-ink hover:border-line-strong hover:bg-mount"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </section>
 
               {/* 2. 一键撒花生成器 */}

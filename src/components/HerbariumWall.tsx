@@ -22,6 +22,7 @@ import {
 import {
   deleteSightingFromDb,
   loadHerbariumSnapshot,
+  saveCustomSpeciesToDb,
   saveSightingToDb,
   setSpeciesCoverInDb,
   updateSightingInDb,
@@ -37,6 +38,7 @@ import type {
   CollectedEntry,
   CollectionFilter,
   ColorKey,
+  DevMockAiMode,
   FlowerSighting,
   FlowerSpecies,
   GeoPoint,
@@ -93,6 +95,7 @@ export function HerbariumWall() {
   const [filter, setFilter] = useState<CollectionFilter>("all");
   const [realCurrentMonth, setRealCurrentMonth] = useState<number>(4);
   const [overrideMonth, setOverrideMonth] = useState<number | null>(null);
+  const [devMockAiMode, setDevMockAiMode] = useState<DevMockAiMode>("off");
 
   // 真实本地数据库状态（IndexedDB）
   const [dbLoaded, setDbLoaded] = useState(false);
@@ -393,12 +396,18 @@ export function HerbariumWall() {
     setCustomSpecies(snapshot.customSpecies);
   }
 
-  async function handleSaveSighting(sighting: FlowerSighting) {
+  async function handleSaveSighting(
+    sighting: FlowerSighting,
+    newCustomSpecies?: FlowerSpecies
+  ) {
     const wasAlreadyLit = Boolean(
       realCollection[sighting.speciesId]?.sightings.length
     );
     const prevCount = realCollection[sighting.speciesId]?.sightings.length ?? 0;
 
+    if (newCustomSpecies) {
+      await saveCustomSpeciesToDb(newCustomSpecies);
+    }
     await saveSightingToDb(sighting);
     await refreshFromDb();
 
@@ -407,12 +416,16 @@ export function HerbariumWall() {
     setSelectedSpeciesId(sighting.speciesId);
 
     const flowerName =
-      allSpecies.find((s) => s.id === sighting.speciesId)?.name ?? "花卉";
+      newCustomSpecies?.name ??
+      allSpecies.find((s) => s.id === sighting.speciesId)?.name ??
+      "花卉";
 
     setStatusNotice(
-      wasAlreadyLit
-        ? `已为「${flowerName}」记下第 ${prevCount + 1} 次遇见，保存在本地标本册。`
-        : `已点亮「${flowerName}」并稳稳存入本地标本册！`
+      newCustomSpecies
+        ? `已解锁图鉴外新发现「${newCustomSpecies.catalogNo} ${newCustomSpecies.name}」并存入本地标本册！`
+        : wasAlreadyLit
+          ? `已为「${flowerName}」记下第 ${prevCount + 1} 次遇见，保存在本地标本册。`
+          : `已点亮「${flowerName}」并稳稳存入本地标本册！`
     );
   }
 
@@ -978,6 +991,8 @@ export function HerbariumWall() {
           activeMonth={activeMonth}
           isMonthOverridden={overrideMonth !== null}
           inMapView={viewMode === "map"}
+          devMockAiMode={devMockAiMode}
+          onSelectMockAiMode={setDevMockAiMode}
           onSelectMonth={(month) => setOverrideMonth(month)}
           onFeedTestFile={(file) => processPhotoFile(file, false, null)}
           onDbChanged={async (notice) => {
@@ -1013,6 +1028,8 @@ export function HerbariumWall() {
           initialCoords={pendingDraft.initialCoords}
           autoTryGps={pendingDraft.autoTryGps}
           preselectedSpeciesId={pendingDraft.preselectedSpeciesId}
+          activeMonth={activeMonth}
+          devMockAiMode={IS_DEV ? devMockAiMode : "off"}
           allSpecies={allSpecies}
           collection={realCollection}
           onReplacePhoto={() =>

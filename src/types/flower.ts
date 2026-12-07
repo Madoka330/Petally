@@ -75,3 +75,60 @@ export interface CollectedEntry {
   coverSightingId: string;
   sightings: FlowerSighting[];
 }
+
+export type IdentificationConfidence = "high" | "medium" | "low";
+
+/** 开发者实验台：免消耗 API 的模拟识花分支 */
+export type DevMockAiMode =
+  | "off"
+  | "preset-high"
+  | "uncertain-candidates"
+  | "unlisted-ex"
+  | "non-flower";
+
+/** 当 AI 认出精选 48 种之外的新花时，自动生成的 EX 隐藏发现档案草稿 */
+export interface AiSpeciesDraft {
+  name: string;
+  latinName: string;
+  family: string;
+  genus: string;
+  season: SeasonKey;
+  bloomPeriod: string;
+  bloomMonths: number[];
+  colorGroup: ColorKey;
+  colorSwatch: string;
+  flowerLanguage: string;
+  hint: string;
+}
+
+/** 当 AI 把握不高时诚实给出的候选花种 */
+export interface AiCandidate {
+  matchedPresetId?: string;
+  name: string;
+  latinName?: string;
+  reason: string;
+}
+
+/** /api/identify 返回的统一结构化识花结果 */
+export interface FlowerIdentifyResult {
+  isFlower: boolean;
+  confidence: IdentificationConfidence;
+  /** AI 观察到的花瓣/叶片/花序特征（先看图说话再下结论） */
+  visualClue: string;
+  /** 若归入 48 种预设主花种之一，返回对应 ID */
+  matchedPresetId?: string;
+  /** 非花卉时的友好提示 */
+  nonFlowerMessage?: string;
+  /** 细分品种注记，如“重瓣红山茶” */
+  cultivarNote?: string;
+  /** 若属于图鉴外新花，提供可直接入册的新发现档案草稿 */
+  unlistedSpecies?: AiSpeciesDraft;
+  /** 把握不高时给出的 2~3 个候选 */
+  candidates?: AiCandidate[];
+  meta: {
+    provider: string;
+    model: string;
+    latencyMs: number;
+    isMock?: boolean;
+  };
+}
