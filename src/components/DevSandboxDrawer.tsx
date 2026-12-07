@@ -136,7 +136,7 @@ function generateMockSpecimenImage(
     ctx.fillStyle = "rgba(26, 43, 34, 0.65)";
     ctx.font = `italic ${Math.round(w * 0.032)}px Georgia, serif`;
     ctx.fillText(
-      `${species.catalogNo} · ${species.latinName}`,
+      `${species.name} · ${species.latinName}`,
       pad,
       h - pad * 1.1
     );
@@ -332,7 +332,7 @@ export function DevSandboxDrawer({
       });
 
       await onDbChanged(
-        `创造模式：已解锁图鉴外新发现 ${species.catalogNo}「${species.name}」！`
+        `创造模式：已解锁图鉴外新发现「${species.name}」！`
       );
     } finally {
       setBusyAction(null);

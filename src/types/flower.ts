@@ -78,6 +78,9 @@ export interface CollectedEntry {
 
 export type IdentificationConfidence = "high" | "medium" | "low";
 
+/** 植物博物鉴定风可信度分档：特征吻合 / 形态相近 / 疑似参考 */
+export type MatchLevel = "exact" | "close" | "possible";
+
 /** 开发者实验台：免消耗 API 的模拟识花分支 */
 export type DevMockAiMode =
   | "off"
@@ -86,7 +89,7 @@ export type DevMockAiMode =
   | "unlisted-ex"
   | "non-flower";
 
-/** 当 AI 认出精选 48 种之外的新花时，自动生成的 EX 隐藏发现档案草稿 */
+/** 当 AI 认出精选 48 种之外的新花时，自动生成的隐藏发现档案草稿 */
 export interface AiSpeciesDraft {
   name: string;
   latinName: string;
@@ -101,12 +104,21 @@ export interface AiSpeciesDraft {
   hint: string;
 }
 
-/** 当 AI 把握不高时诚实给出的候选花种 */
+/** 按把握排序的 Top-3 候选花种 */
 export interface AiCandidate {
   matchedPresetId?: string;
   name: string;
   latinName?: string;
+  matchLevel: MatchLevel;
   reason: string;
+}
+
+/** 标准植物参考图查询结果（iNaturalist / Wikipedia 公开接口） */
+export interface ReferencePhotoResult {
+  imageUrl: string | null;
+  source: "inaturalist" | "wikipedia" | "none";
+  attribution?: string;
+  searchUrl: string;
 }
 
 /** /api/identify 返回的统一结构化识花结果 */

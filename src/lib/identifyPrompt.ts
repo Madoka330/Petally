@@ -6,6 +6,7 @@ import type {
   DevMockAiMode,
   FlowerIdentifyResult,
   IdentificationConfidence,
+  MatchLevel,
   SeasonKey,
 } from "@/types/flower";
 
@@ -37,11 +38,17 @@ ${PRESET_CATALOG_SUMMARY}
 1. 先判断画面主角是不是“花或明显带花蕾的开花植物”：
    - 如果画面主要是纯绿树叶、光秃树干/远景大树、枯叶、草坪、水杯、人物、建筑或完全看不清花的轮廓，请诚实设 "isFlower": false，用一句轻松自然的中文写在 "nonFlowerMessage" 里，绝不硬编花名。
 2. 归类到主花种（避免把普通用户绕晕）：
-   - 凡是属于上面 48 种之一（含常见俗名/近缘园艺种，如“八仙花/洋绣球”归 hydrangea，“三色堇”归 viola，“腊梅”归 wintersweet，“月季/玫瑰/丰花月季”归 rose，“茶花”归 camellia），请将 "matchedPresetId" 设为对应的准确 id，并把更细的园艺品种名放进 "cultivarNote"（例如“染井吉野樱”“重瓣粉茶梅”）。
+   - 凡是属于上面 48 种之一（含常见俗名/近缘园艺种，如“八仙花/洋绣球”归 hydrangea，“三色堇”归 viola，“腊梅”归 wintersweet，“月季/玫瑰/丰花月季”归 chinese-rose，“茶花”归 camellia），请将 "matchedPresetId" 设为对应的准确 id，并把更细的园艺品种名放进 "cultivarNote"（例如“染井吉野樱”“重瓣粉茶梅”）。
    - 如果画面里确定是一种清晰可见的花，但确实不在上面 48 种目录里（例如蓝雪花、酢浆草、石蒜之外的蒜香藤、美女樱、羽衣甘蓝、紫叶李花、红花檵木、鸡冠花等），请把 "matchedPresetId" 设为 null，并填写完整的 "unlistedSpecies" 对象，帮它自动新开一页图鉴。
-3. 诚实校准把握程度（"confidence"）：
-   - "high"：花朵清晰、形态特征明确，有较高把握。
-   - "medium" 或 "low"：花太远、逆光模糊、只拍到花苞或容易与近缘花混淆时，请诚实标出，并在 "candidates" 里给出 2~3 个最可能的候选（若候选属于 48 种之一，务必附带对应的 "matchedPresetId"），每个候选写一句简短理由。
+3. 诚实校准把握程度（"confidence"）并**始终给出按把握从高到低排序的 Top-3 候选（"candidates"）**：
+   - "high"：花朵清晰、形态特征明确（对应前端展示「特征吻合」）。
+   - "medium"：花朵可辨认但部分关键部位被遮挡或存在近缘种（对应「形态相近」）。
+   - "low"：花太远、逆光模糊或只有花苞（对应「疑似参考」）。
+   - **重要**：无论 "confidence" 是高还是低，只要 "isFlower" 为 true，请在 "candidates" 中**始终返回 2~3 个按可能性从高到低排序的候选**（第 1 项即你的首选判断，第 2、3 项是最容易与它混淆的近缘花种）。每个候选必须附带：
+     - "matchLevel": "exact"（特征吻合）| "close"（形态相近）| "possible"（疑似参考）；
+     - "matchedPresetId"（若属于 48 种预设之一则填准确 id，否则填 null）；
+     - "latinName"（标准拉丁学名，方便前端拉取植物图库标准参考图供用户核对）；
+     - "reason"（15~28 字的具体形态对比理由，告诉用户怎么肉眼核对）。
 4. 语言风格（说人话，不端着）：
    - "visualClue" 用 1 句具体好懂的话描述你看到的植物特征（如“五片椭圆形花瓣带浅裂，叶缘有细锯齿”）。
    - 若生成 "unlistedSpecies"，"flowerLanguage" 与 "hint" 要温暖、具体、有画面感，禁止空洞套话（不要用“不仅象征着……更承载着……”这类模板）。
@@ -51,15 +58,16 @@ ${PRESET_CATALOG_SUMMARY}
   "isFlower": true,
   "confidence": "high" | "medium" | "low",
   "visualClue": "一句话具体描述看到的花瓣、花蕊或叶片特征",
-  "matchedPresetId": "若属于48种之一填准确id，否则填null",
+  "matchedPresetId": "若首选属于48种之一填准确id，否则填null",
   "cultivarNote": "可选的细分品种注记，不确定填null",
   "nonFlowerMessage": "仅当 isFlower 为 false 时填写的温和提示，否则填null",
   "candidates": [
     {
       "matchedPresetId": "若在48种内填id，否则null",
-      "name": "候选中文花名",
-      "latinName": "可选拉丁学名",
-      "reason": "为什么像它（15~30字）"
+      "name": "按可能性排序的候选中文花名（第1项为首选，后2项为最像的近缘花）",
+      "latinName": "标准拉丁学名（用于拉取植物参考图）",
+      "matchLevel": "exact" | "close" | "possible",
+      "reason": "肉眼核对要点（15~28字）"
     }
   ],
   "unlistedSpecies": {
@@ -167,6 +175,24 @@ function safeConfidence(val: unknown): IdentificationConfidence {
   return "medium";
 }
 
+function safeMatchLevel(
+  val: unknown,
+  rankIndex: number,
+  overallConfidence: IdentificationConfidence
+): MatchLevel {
+  if (val === "exact" || val === "close" || val === "possible") {
+    return val;
+  }
+  if (rankIndex === 0) {
+    return overallConfidence === "high"
+      ? "exact"
+      : overallConfidence === "medium"
+        ? "close"
+        : "possible";
+  }
+  return rankIndex === 1 ? "close" : "possible";
+}
+
 function resolvePresetId(
   rawId: unknown,
   fallbackName?: unknown
@@ -270,7 +296,8 @@ export function normalizeIdentifyResponse(
 
   const candidates: AiCandidate[] = [];
   if (Array.isArray(parsed.candidates)) {
-    for (const item of parsed.candidates.slice(0, 3)) {
+    for (let idx = 0; idx < Math.min(3, parsed.candidates.length); idx += 1) {
+      const item = parsed.candidates[idx];
       if (!item || typeof item !== "object") continue;
       const obj = item as Record<string, unknown>;
       const name = typeof obj.name === "string" ? obj.name.trim() : "";
@@ -285,6 +312,7 @@ export function normalizeIdentifyResponse(
             : presetId
               ? PRESET_BY_ID.get(presetId)?.latinName
               : undefined,
+        matchLevel: safeMatchLevel(obj.matchLevel, idx, confidence),
         reason:
           typeof obj.reason === "string" && obj.reason.trim()
             ? obj.reason.trim()
@@ -331,6 +359,29 @@ export function buildMockIdentifyResult(
         "花瓣厚实呈叠瓣状，革质深绿叶片边缘有细密锯齿，是很典型的冬日山茶特征。",
       matchedPresetId: "camellia",
       cultivarNote: "重瓣红山茶",
+      candidates: [
+        {
+          matchedPresetId: "camellia",
+          name: "山茶",
+          latinName: "Camellia japonica",
+          matchLevel: "exact",
+          reason: "花瓣厚实紧凑、叶面油亮有细锯齿，与红山茶吻合",
+        },
+        {
+          matchedPresetId: "sasanqua",
+          name: "茶梅",
+          latinName: "Camellia sasanqua",
+          matchLevel: "close",
+          reason: "若花朵略小且花瓣一片片散落，则更偏向茶梅",
+        },
+        {
+          matchedPresetId: "chinese-rose",
+          name: "月季",
+          latinName: "Rosa chinensis",
+          matchLevel: "possible",
+          reason: "花色接近，但月季枝条常带刺且叶片为羽状复叶",
+        },
+      ],
       meta: baseMeta,
     };
   }
@@ -347,18 +398,21 @@ export function buildMockIdentifyResult(
           matchedPresetId: "sasanqua",
           name: "茶梅",
           latinName: "Camellia sasanqua",
+          matchLevel: "close",
           reason: "花朵稍小且花瓣展开较松散，初冬花坛很常见",
         },
         {
           matchedPresetId: "camellia",
           name: "山茶",
           latinName: "Camellia japonica",
+          matchLevel: "close",
           reason: "叶片光泽感很接近，若花瓣更厚更紧凑偏向山茶",
         },
         {
-          matchedPresetId: "rose",
+          matchedPresetId: "chinese-rose",
           name: "月季",
           latinName: "Rosa chinensis",
+          matchLevel: "possible",
           reason: "若枝条带刺且为羽状复叶，则属于冬花月季",
         },
       ],
@@ -385,6 +439,21 @@ export function buildMockIdentifyResult(
         flowerLanguage: "不起眼的草坪角落里，总有一小簇安静又顽强的粉紫微光。",
         hint: "校园草坪边缘、树池或石阶缝隙里低头常能遇见，阴天时会轻轻合拢。",
       },
+      candidates: [
+        {
+          name: "红花酢浆草",
+          latinName: "Oxalis corymbosa",
+          matchLevel: "exact",
+          reason: "三出倒心形复叶与五瓣粉紫小花是标志特征",
+        },
+        {
+          matchedPresetId: "viola",
+          name: "角堇",
+          latinName: "Viola cornuta",
+          matchLevel: "possible",
+          reason: "花色接近，但角堇花瓣呈上下不对称的蝴蝶状",
+        },
+      ],
       cultivarNote: "关节酢浆草 / 红花酢浆草",
       meta: baseMeta,
     };

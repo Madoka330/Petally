@@ -5,6 +5,8 @@ import {
   BookOpen,
   Calendar,
   Camera,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   ImagePlus,
@@ -12,6 +14,8 @@ import {
   Loader2,
   Map as MapIcon,
   Palette,
+  Search,
+  X,
 } from "lucide-react";
 import {
   COLOR_META,
@@ -93,6 +97,10 @@ export function HerbariumWall() {
   const [viewMode, setViewMode] = useState<ViewMode>("dex");
   const [groupBy, setGroupBy] = useState<GroupByMode>("season");
   const [filter, setFilter] = useState<CollectionFilter>("all");
+  const [dexSearch, setDexSearch] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
   const [realCurrentMonth, setRealCurrentMonth] = useState<number>(4);
   const [overrideMonth, setOverrideMonth] = useState<number | null>(null);
   const [devMockAiMode, setDevMockAiMode] = useState<DevMockAiMode>("off");
@@ -227,12 +235,21 @@ export function HerbariumWall() {
           ),
         ];
 
+    const query = dexSearch.trim().toLowerCase();
     const filtered = visibleSpecies.filter((flower) => {
       const isLit = Boolean(activeCollection[flower.id]?.sightings.length);
-      if (filter === "collected") return isLit;
-      if (filter === "uncollected") return !isLit;
-      if (filter === "in-season") {
-        return Boolean(flower.bloomMonths?.includes(activeMonth));
+      if (filter === "collected" && !isLit) return false;
+      if (filter === "uncollected" && isLit) return false;
+      if (
+        filter === "in-season" &&
+        !flower.bloomMonths?.includes(activeMonth)
+      ) {
+        return false;
+      }
+      if (query) {
+        const haystack =
+          `${flower.name} ${flower.latinName} ${flower.family} ${flower.genus} ${flower.bloomPeriod} ${flower.flowerLanguage}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
       }
       return true;
     });
@@ -323,10 +340,44 @@ export function HerbariumWall() {
     activeCollection,
     activeMonth,
     customSpecies,
+    dexSearch,
     filter,
     groupBy,
     isDemoActive,
   ]);
+
+  const allGroupsCollapsed =
+    groupedFlowers.length > 0 &&
+    groupedFlowers.every((g) => Boolean(collapsedGroups[g.key]));
+
+  function toggleGroupCollapsed(groupKey: string) {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  }
+
+  function handleJumpToGroup(groupKey: string) {
+    setCollapsedGroups((prev) =>
+      prev[groupKey] ? { ...prev, [groupKey]: false } : prev
+    );
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`herbarium-group-${groupKey}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  function handleToggleAllGroups() {
+    if (allGroupsCollapsed) {
+      setCollapsedGroups({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const g of groupedFlowers) {
+        next[g.key] = true;
+      }
+      setCollapsedGroups(next);
+    }
+  }
 
   const selectedSpecies = selectedSpeciesId
     ? allSpecies.find((f) => f.id === selectedSpeciesId) ?? null
@@ -423,7 +474,7 @@ export function HerbariumWall() {
 
     setStatusNotice(
       newCustomSpecies
-        ? `已解锁图鉴外新发现「${newCustomSpecies.catalogNo} ${newCustomSpecies.name}」并存入本地标本册！`
+        ? `已解锁图鉴外新发现「${newCustomSpecies.name}」并存入本地标本册！`
         : wasAlreadyLit
           ? `已为「${flowerName}」记下第 ${prevCount + 1} 次遇见，保存在本地标本册。`
           : `已点亮「${flowerName}」并稳稳存入本地标本册！`
@@ -599,54 +650,118 @@ export function HerbariumWall() {
           </div>
         </section>
 
-        {/* 多维度分类切换与收集状态筛选 */}
+        {/* 多维度分类切换、收集状态筛选与轻量搜花 */}
         <section
           aria-label="图鉴分类与筛选"
-          className="mb-6 flex flex-col gap-2.5 border-y border-line py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mb-4 space-y-2.5 border-y border-line py-3"
         >
-          <div className="inline-flex w-full rounded-xl border border-line bg-sheet p-1 sm:w-auto">
-            {GROUP_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = groupBy === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setGroupBy(tab.id)}
-                  className={`inline-flex min-h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors sm:flex-initial ${
-                    active
-                      ? "bg-moss text-sheet"
-                      : "text-ink-muted hover:bg-mount/70 hover:text-ink"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.6} />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="inline-flex w-full rounded-xl border border-line bg-sheet p-1 sm:w-auto">
+              {GROUP_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = groupBy === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setGroupBy(tab.id)}
+                    className={`inline-flex min-h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors sm:flex-initial ${
+                      active
+                        ? "bg-moss text-sheet"
+                        : "text-ink-muted hover:bg-mount/70 hover:text-ink"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FILTER_TABS.map((tab) => {
+                const active = filter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
+                      active
+                        ? "border border-line-strong bg-sheet text-ink"
+                        : "text-ink-muted hover:bg-mount/60 hover:text-ink"
+                    }`}
+                  >
+                    {tab.id === "in-season" && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-ochre" />
+                    )}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {FILTER_TABS.map((tab) => {
-              const active = filter === tab.id;
-              return (
+          {/* 轻量搜花框 + 快捷章节跳转条 */}
+          <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+                strokeWidth={1.6}
+              />
+              <input
+                type="text"
+                value={dexSearch}
+                onChange={(e) => setDexSearch(e.target.value)}
+                aria-label="搜索花卉图鉴"
+                placeholder="搜花名、科属或花期（如 百合、蔷薇科）"
+                className="h-9 w-full rounded-lg border border-line-strong bg-sheet pr-8 pl-8 text-xs text-ink placeholder:text-ink-muted/70 focus:border-moss focus:outline-none"
+              />
+              {dexSearch && (
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setFilter(tab.id)}
-                  className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
-                    active
-                      ? "border border-line-strong bg-sheet text-ink"
-                      : "text-ink-muted hover:bg-mount/60 hover:text-ink"
-                  }`}
+                  onClick={() => setDexSearch("")}
+                  aria-label="清空搜索词"
+                  className="absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:bg-mount hover:text-ink"
                 >
-                  {tab.id === "in-season" && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-ochre" />
-                  )}
-                  <span>{tab.label}</span>
+                  <X className="h-3 w-3" strokeWidth={1.8} />
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            {groupedFlowers.length > 1 && (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5">
+                  {groupedFlowers.map((group) => (
+                    <button
+                      key={group.key}
+                      type="button"
+                      onClick={() => handleJumpToGroup(group.key)}
+                      className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                        group.isExtraGroup
+                          ? "border-ochre/35 bg-ochre/8 text-ochre hover:bg-ochre/15"
+                          : "border-line bg-sheet text-ink-muted hover:border-moss hover:text-ink"
+                      }`}
+                    >
+                      {group.swatch && (
+                        <span
+                          className="h-2 w-2 rounded-full border border-ink/15"
+                          style={{ backgroundColor: group.swatch }}
+                        />
+                      )}
+                      <span>{group.title}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleAllGroups}
+                  className="shrink-0 cursor-pointer px-1.5 text-[11px] text-ink-muted transition-colors hover:text-moss"
+                >
+                  {allGroupsCollapsed ? "全部展开" : "全部收起"}
+                </button>
+              </div>
+            )}
           </div>
         </section>
 
@@ -693,7 +808,10 @@ export function HerbariumWall() {
               </button>
               <button
                 type="button"
-                onClick={() => setFilter("all")}
+                onClick={() => {
+                  setFilter("all");
+                  setDexSearch("");
+                }}
                 className="inline-flex min-h-10 cursor-pointer items-center rounded-lg border border-line-strong bg-sheet px-4 text-xs font-medium text-ink hover:bg-mount"
               >
                 查看全部图鉴
@@ -701,201 +819,233 @@ export function HerbariumWall() {
             </div>
           </div>
         ) : (
-          <div className="space-y-9">
-            {groupedFlowers.map((group) => (
-              <section key={group.key}>
-                <div className="mb-3.5 flex items-baseline justify-between border-b border-line pb-2">
-                  <div className="flex items-center gap-2">
-                    {group.swatch && (
-                      <span
-                        className="h-3 w-3 rounded-full border border-ink/20"
-                        style={{ backgroundColor: group.swatch }}
-                      />
-                    )}
-                    <h2 className="font-serif text-lg font-semibold text-ink">
-                      {group.title}
-                    </h2>
-                    {group.subtitle && (
-                      <span className="text-xs text-ink-muted tabular-nums">
-                        {group.subtitle}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-xs text-ink-muted tabular-nums">
-                    {group.isExtraGroup
-                      ? `已收录 ${group.items.length} 种`
-                      : `${group.collectedCount} / ${group.items.length}`}
-                  </span>
-                </div>
+          <div className="space-y-7">
+            {groupedFlowers.map((group) => {
+              const isCollapsed = Boolean(collapsedGroups[group.key]);
+              return (
+                <section
+                  key={group.key}
+                  id={`herbarium-group-${group.key}`}
+                  className="scroll-mt-4"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapsed(group.key)}
+                    aria-expanded={!isCollapsed}
+                    className="mb-3.5 flex w-full cursor-pointer items-baseline justify-between border-b border-line pb-2 text-left transition-colors hover:border-line-strong"
+                  >
+                    <div className="flex items-center gap-2">
+                      {isCollapsed ? (
+                        <ChevronRight
+                          className="h-4 w-4 text-ink-muted"
+                          strokeWidth={1.7}
+                        />
+                      ) : (
+                        <ChevronDown
+                          className="h-4 w-4 text-ink-muted"
+                          strokeWidth={1.7}
+                        />
+                      )}
+                      {group.swatch && (
+                        <span
+                          className="h-3 w-3 rounded-full border border-ink/20"
+                          style={{ backgroundColor: group.swatch }}
+                        />
+                      )}
+                      <h2 className="font-serif text-lg font-semibold text-ink">
+                        {group.title}
+                      </h2>
+                      {group.subtitle && (
+                        <span className="text-xs text-ink-muted tabular-nums">
+                          {group.subtitle}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-ink-muted tabular-nums">
+                      {group.isExtraGroup
+                        ? `已收录 ${group.items.length} 种`
+                        : `${group.collectedCount} / ${group.items.length}`}
+                    </span>
+                  </button>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-                  {group.items.map((flower) => {
-                    const entry = activeCollection[flower.id];
-                    const isLit = Boolean(entry && entry.sightings.length > 0);
-                    const isBloomingNow = Boolean(
-                      flower.bloomMonths?.includes(activeMonth)
-                    );
-                    const coverSighting = isLit
-                      ? entry.sightings.find(
-                          (s) => s.id === entry.coverSightingId
-                        ) ?? entry.sightings[0]
-                      : null;
-                    const coverImage =
-                      coverSighting?.thumbUrl || coverSighting?.photoUrl;
+                  {!isCollapsed && (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+                      {group.items.map((flower) => {
+                        const entry = activeCollection[flower.id];
+                        const isLit = Boolean(
+                          entry && entry.sightings.length > 0
+                        );
+                        const isBloomingNow = Boolean(
+                          flower.bloomMonths?.includes(activeMonth)
+                        );
+                        const coverSighting = isLit
+                          ? entry.sightings.find(
+                              (s) => s.id === entry.coverSightingId
+                            ) ?? entry.sightings[0]
+                          : null;
+                        const coverImage =
+                          coverSighting?.thumbUrl || coverSighting?.photoUrl;
 
-                    return (
-                      <button
-                        key={flower.id}
-                        type="button"
-                        onClick={() => setSelectedSpeciesId(flower.id)}
-                        className={`group flex cursor-pointer flex-col rounded-xl p-2.5 text-left transition-colors duration-200 sm:p-3 ${
-                          isLit
-                            ? flower.isPreset
-                              ? "border border-line-strong bg-sheet hover:border-moss"
-                              : "border border-ochre/45 bg-sheet hover:border-ochre"
-                            : "border border-dashed border-line-strong/90 bg-mount/35 hover:border-ink-muted hover:bg-mount/60"
-                        }`}
-                      >
-                        {/* 卡片顶部编号行 */}
-                        <div className="mb-2 flex items-center justify-between text-[11px] tabular-nums">
-                          <span
-                            className={
-                              !flower.isPreset
-                                ? "font-medium text-ochre"
-                                : isLit
-                                  ? "font-medium text-moss"
-                                  : "text-ink-muted/85"
-                            }
-                          >
-                            {flower.catalogNo}
-                          </span>
-
-                          {isLit ? (
-                            <span className="inline-flex items-center gap-1 text-ochre">
-                              {!flower.isPreset && (
-                                <span className="text-[10px]">新发现</span>
-                              )}
-                              {entry.sightings.length > 1 ? (
-                                <span>×{entry.sightings.length}</span>
-                              ) : (
-                                <span
-                                  aria-label="已点亮"
-                                  className={`h-2 w-2 rounded-full ${
-                                    flower.isPreset ? "bg-moss" : "bg-ochre"
-                                  }`}
-                                />
-                              )}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5">
-                              {isBloomingNow && (
-                                <span className="text-[10px] text-ochre">
-                                  当季
-                                </span>
-                              )}
-                              <span
-                                title={COLOR_META[flower.colorGroup].label}
-                                className="h-2 w-2 rounded-full border border-ink/15 opacity-70"
-                                style={{ backgroundColor: flower.colorSwatch }}
-                              />
-                            </span>
-                          )}
-                        </div>
-
-                        {/* 照片 / 未点亮标本槽位 */}
-                        <div
-                          className={`relative aspect-[4/3] w-full overflow-hidden rounded-lg ${
-                            isLit
-                              ? "border border-line"
-                              : "border border-line/80 bg-mount/65"
-                          }`}
-                        >
-                          {isLit && coverSighting ? (
-                            coverImage ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={coverImage}
-                                alt={flower.name}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div
-                                className="relative flex h-full w-full flex-col items-center justify-center px-2 text-center"
-                                style={{
-                                  background: `linear-gradient(150deg, ${flower.colorSwatch}40 0%, #FCFDF9 65%, ${flower.colorSwatch}24 100%)`,
-                                }}
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute top-2 left-2 h-2 w-2 border-t border-l border-ink/30"
-                                />
-                                <span
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute right-2 bottom-2 h-2 w-2 border-r border-b border-ink/30"
-                                />
-                                <span
-                                  className="h-3.5 w-3.5 rounded-full border border-ink/15"
-                                  style={{
-                                    backgroundColor: flower.colorSwatch,
-                                  }}
-                                />
-                                <span className="mt-1.5 text-[10px] text-ink-muted">
-                                  {coverSighting.cultivarNote?.replace(
-                                    "（演示标本）",
-                                    ""
-                                  ) || "已点亮"}
-                                </span>
-                              </div>
-                            )
-                          ) : (
-                            <div className="relative flex h-full w-full flex-col items-center justify-center px-2 text-center">
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute top-2 left-2 h-2 w-2 border-t border-l border-ink/20"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute right-2 bottom-2 h-2 w-2 border-r border-b border-ink/20"
-                              />
-                              <span className="font-latin text-xs italic text-ink-muted/75">
-                                待采集
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* 底部花名与学名/花期 */}
-                        <div className="mt-2.5">
-                          <div className="flex items-baseline justify-between gap-1">
-                            <h3
-                              className={`font-serif text-base font-medium transition-colors ${
-                                isLit
-                                  ? "text-ink"
-                                  : "text-ink/70 group-hover:text-ink"
-                              }`}
-                            >
-                              {flower.name}
-                            </h3>
-                            <span className="shrink-0 text-[11px] text-ink-muted">
-                              {flower.family}
-                            </span>
-                          </div>
-                          <p
-                            className={`mt-0.5 truncate text-[11px] ${
+                        return (
+                          <button
+                            key={flower.id}
+                            type="button"
+                            onClick={() => setSelectedSpeciesId(flower.id)}
+                            className={`group flex cursor-pointer flex-col rounded-xl p-2.5 text-left transition-colors duration-200 sm:p-3 ${
                               isLit
-                                ? "font-latin italic text-ink-muted"
-                                : "text-ink-muted/80 tabular-nums"
+                                ? flower.isPreset
+                                  ? "border border-line-strong bg-sheet hover:border-moss"
+                                  : "border border-ochre/45 bg-sheet hover:border-ochre"
+                                : "border border-dashed border-line-strong/90 bg-mount/35 hover:border-ink-muted hover:bg-mount/60"
                             }`}
                           >
-                            {isLit ? flower.latinName : flower.bloomPeriod}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
+                            {/* 卡片顶部元信息行（告别无意义编号，展示实用花期或新发现印记） */}
+                            <div className="mb-2 flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                              <span
+                                className={`min-w-0 truncate ${
+                                  !flower.isPreset
+                                    ? "font-medium text-ochre"
+                                    : isLit
+                                      ? "font-medium text-moss"
+                                      : "text-ink-muted/85"
+                                }`}
+                              >
+                                {flower.isPreset
+                                  ? flower.bloomPeriod
+                                  : "新发现"}
+                              </span>
+
+                              {isLit ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 text-ochre">
+                                  {entry.sightings.length > 1 ? (
+                                    <span>×{entry.sightings.length}</span>
+                                  ) : (
+                                    <span
+                                      aria-label="已点亮"
+                                      className={`h-2 w-2 rounded-full ${
+                                        flower.isPreset
+                                          ? "bg-moss"
+                                          : "bg-ochre"
+                                      }`}
+                                    />
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
+                                  {isBloomingNow && (
+                                    <span className="text-[10px] text-ochre">
+                                      当季
+                                    </span>
+                                  )}
+                                  <span
+                                    title={COLOR_META[flower.colorGroup].label}
+                                    className="h-2 w-2 rounded-full border border-ink/15 opacity-70"
+                                    style={{
+                                      backgroundColor: flower.colorSwatch,
+                                    }}
+                                  />
+                                </span>
+                              )}
+                            </div>
+
+                            {/* 照片 / 未点亮标本槽位 */}
+                            <div
+                              className={`relative aspect-[4/3] w-full overflow-hidden rounded-lg ${
+                                isLit
+                                  ? "border border-line"
+                                  : "border border-line/80 bg-mount/65"
+                              }`}
+                            >
+                              {isLit && coverSighting ? (
+                                coverImage ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={coverImage}
+                                    alt={flower.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div
+                                    className="relative flex h-full w-full flex-col items-center justify-center px-2 text-center"
+                                    style={{
+                                      background: `linear-gradient(150deg, ${flower.colorSwatch}40 0%, #FCFDF9 65%, ${flower.colorSwatch}24 100%)`,
+                                    }}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute top-2 left-2 h-2 w-2 border-t border-l border-ink/30"
+                                    />
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute right-2 bottom-2 h-2 w-2 border-r border-b border-ink/30"
+                                    />
+                                    <span
+                                      className="h-3.5 w-3.5 rounded-full border border-ink/15"
+                                      style={{
+                                        backgroundColor: flower.colorSwatch,
+                                      }}
+                                    />
+                                    <span className="mt-1.5 text-[10px] text-ink-muted">
+                                      {coverSighting.cultivarNote?.replace(
+                                        "（演示标本）",
+                                        ""
+                                      ) || "已点亮"}
+                                    </span>
+                                  </div>
+                                )
+                              ) : (
+                                <div className="relative flex h-full w-full flex-col items-center justify-center px-2 text-center">
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute top-2 left-2 h-2 w-2 border-t border-l border-ink/20"
+                                  />
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute right-2 bottom-2 h-2 w-2 border-r border-b border-ink/20"
+                                  />
+                                  <span className="font-latin text-xs italic text-ink-muted/75">
+                                    待采集
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* 底部花名与学名/季节线索 */}
+                            <div className="mt-2.5">
+                              <div className="flex items-baseline justify-between gap-1">
+                                <h3
+                                  className={`font-serif text-base font-medium transition-colors ${
+                                    isLit
+                                      ? "text-ink"
+                                      : "text-ink/70 group-hover:text-ink"
+                                  }`}
+                                >
+                                  {flower.name}
+                                </h3>
+                                <span className="shrink-0 text-[11px] text-ink-muted">
+                                  {flower.family}
+                                </span>
+                              </div>
+                              <p
+                                className={`mt-0.5 truncate text-[11px] ${
+                                  isLit
+                                    ? "font-latin italic text-ink-muted"
+                                    : "text-ink-muted/80"
+                                }`}
+                              >
+                                {isLit
+                                  ? flower.latinName
+                                  : `${SEASON_META[flower.season].label}季常见`}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </div>
         )}
         </main>

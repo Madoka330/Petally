@@ -166,7 +166,8 @@ export function SpecimenDetailModal({
 
           <div className="flex items-center gap-3">
             <span className="text-xs text-ink-muted tabular-nums">
-              {species.catalogNo} · {isCollected ? "已点亮" : "尚未采集"}
+              {species.isPreset ? species.bloomPeriod : "新发现"} ·{" "}
+              {isCollected ? "已点亮" : "尚未采集"}
             </span>
             <button
               type="button"

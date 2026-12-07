@@ -632,8 +632,8 @@ export function FlowerMapView({
                         <span className="truncate font-serif text-sm font-semibold text-ink group-hover:text-moss">
                           {item.species.name}
                         </span>
-                        <span className="shrink-0 text-[10px] text-ink-muted tabular-nums">
-                          {item.species.catalogNo}
+                        <span className="shrink-0 text-[10px] text-ink-muted">
+                          {item.species.isPreset ? item.species.family : "新发现"}
                         </span>
                       </div>
 

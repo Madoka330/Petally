@@ -5,6 +5,8 @@ import {
   AlertCircle,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   ImagePlus,
   Loader2,
   LocateFixed,
@@ -15,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  AiCandidate,
   AiSpeciesDraft,
   CollectedEntry,
   DevMockAiMode,
@@ -22,6 +25,7 @@ import type {
   FlowerSighting,
   FlowerSpecies,
   GeoPoint,
+  MatchLevel,
 } from "@/types/flower";
 import type { CompressedFlowerPhoto } from "@/lib/image";
 import {
@@ -30,6 +34,7 @@ import {
   requestCurrentLocation,
   reverseGeocode,
 } from "@/lib/location";
+import { ReferencePhotoBadge } from "./ReferencePhotoBadge";
 
 interface CaptureRecordModalProps {
   draftPhoto: CompressedFlowerPhoto;
@@ -50,17 +55,23 @@ interface CaptureRecordModalProps {
   ) => Promise<void>;
 }
 
-function buildNextExtraCatalogNo(allSpecies: FlowerSpecies[]): string {
-  const existingExtraNums = allSpecies
-    .filter((s) => !s.isPreset)
-    .map((s) => {
-      const m = s.catalogNo.match(/^EX-(\d+)$/i);
-      return m ? Number.parseInt(m[1], 10) : 0;
-    });
-  const nextNum =
-    existingExtraNums.length > 0 ? Math.max(...existingExtraNums) + 1 : 1;
-  return `EX-${String(nextNum).padStart(2, "0")}`;
-}
+const MATCH_LEVEL_META: Record<
+  MatchLevel,
+  { label: string; badgeClass: string }
+> = {
+  exact: {
+    label: "特征吻合",
+    badgeClass: "border-moss/30 bg-moss/12 text-moss",
+  },
+  close: {
+    label: "形态相近",
+    badgeClass: "border-ochre/35 bg-ochre/12 text-ochre",
+  },
+  possible: {
+    label: "疑似参考",
+    badgeClass: "border-line-strong bg-mount text-ink-muted",
+  },
+};
 
 type IdentifyApiOutcome =
   | { ok: true; data: FlowerIdentifyResult }
@@ -143,6 +154,7 @@ export function CaptureRecordModal({
     preselectedSpeciesId ?? ""
   );
   const [useAiUnlisted, setUseAiUnlisted] = useState(false);
+  const [showOtherCandidates, setShowOtherCandidates] = useState(false);
   const [speciesQuery, setSpeciesQuery] = useState("");
   const [capturedAt, setCapturedAt] = useState(initialDate);
   const [coords, setCoords] = useState<GeoPoint | undefined>(initialCoords);
@@ -158,7 +170,7 @@ export function CaptureRecordModal({
     initialCoords ? "已从照片读取拍摄坐标" : null
   );
 
-  // AI 识花状态（若从某朵花详情页直接点“记录新一次遇见”，则先保留预选花种，按需手动触发 AI）
+  // AI 识花状态（若从某朵花详情页直接点“记录新一次遇见”，先保留预选花种，按需手动触发 AI）
   const [identifying, setIdentifying] = useState(!preselectedSpeciesId);
   const [aiResult, setAiResult] = useState<FlowerIdentifyResult | null>(null);
   const [aiError, setAiError] = useState<{
@@ -245,6 +257,7 @@ export function CaptureRecordModal({
     (result: FlowerIdentifyResult, forceApply: boolean) => {
       setAiResult(result);
       setAiError(null);
+      setShowOtherCandidates(false);
 
       if (!result.isFlower) {
         if (forceApply || !userPickedSpeciesRef.current) {
@@ -262,14 +275,14 @@ export function CaptureRecordModal({
         return;
       }
 
-      // 1) 命中 48 种预设且把握较高：自动选中该槽位
+      // 1) 命中 48 种预设且特征吻合（high）：自动选中该槽位
       if (result.matchedPresetId && result.confidence === "high") {
         setSelectedSpeciesId(result.matchedPresetId);
         setUseAiUnlisted(false);
         return;
       }
 
-      // 2) 图鉴外新发现 EX：先看本地是否已收录同名 EX，避免重复建页
+      // 2) 图鉴外新发现：先看本地是否已收录同名新发现，避免重复建页
       if (result.unlistedSpecies && result.confidence === "high") {
         const existingCustom = allSpeciesRef.current.find(
           (s) =>
@@ -287,7 +300,7 @@ export function CaptureRecordModal({
         return;
       }
 
-      // 3) 把握不高（medium / low）：不替用户擅自拍板，留给用户从候选里点选确认
+      // 3) 把握不高（medium / low）：留给用户从展开的 Top-3 候选里点选确认
       setUseAiUnlisted(false);
     },
     []
@@ -324,7 +337,7 @@ export function CaptureRecordModal({
     ]
   );
 
-  // 打开新照片时自动触发一次 AI 识花（带 80ms 轻量防抖，避免 React StrictMode 开发模式重复消耗一次 API 额度）
+  // 打开新照片时自动触发一次 AI 识花（80ms 轻量防抖，避免 React StrictMode 开发模式重复消耗额度）
   useEffect(() => {
     if (preselectedSpeciesId) return;
     const controller = new AbortController();
@@ -384,11 +397,6 @@ export function CaptureRecordModal({
     [allSpecies, selectedSpeciesId]
   );
 
-  const nextExtraCatalogNo = useMemo(
-    () => buildNextExtraCatalogNo(allSpecies),
-    [allSpecies]
-  );
-
   const activeUnlistedDraft: AiSpeciesDraft | null =
     useAiUnlisted && aiResult?.isFlower && aiResult.unlistedSpecies
       ? aiResult.unlistedSpecies
@@ -399,6 +407,52 @@ export function CaptureRecordModal({
     : 0;
 
   const canSubmit = Boolean(selectedSpecies || activeUnlistedDraft);
+
+  const matchedPresetSpecies = aiResult?.matchedPresetId
+    ? allSpecies.find((s) => s.id === aiResult.matchedPresetId) ?? null
+    : null;
+
+  // 在「高把握」模式下，把除第 1 名外的相近候选（第 2、3 名）抽出来，供折叠后懒加载核对
+  const secondaryCandidates = useMemo<AiCandidate[]>(() => {
+    if (!aiResult?.isFlower || !aiResult.candidates?.length) return [];
+    const primaryName =
+      matchedPresetSpecies?.name ?? aiResult.unlistedSpecies?.name ?? "";
+    const primaryId = matchedPresetSpecies?.id;
+    return aiResult.candidates.filter((c, idx) => {
+      if (idx === 0) {
+        if (primaryId && c.matchedPresetId === primaryId) return false;
+        if (primaryName && c.name === primaryName) return false;
+      }
+      return true;
+    });
+  }, [aiResult, matchedPresetSpecies]);
+
+  function handleSelectCandidate(cand: AiCandidate) {
+    const candSpecies = cand.matchedPresetId
+      ? allSpecies.find((s) => s.id === cand.matchedPresetId)
+      : null;
+
+    if (candSpecies) {
+      userPickedSpeciesRef.current = true;
+      setSelectedSpeciesId(candSpecies.id);
+      setUseAiUnlisted(false);
+      setSaveError(null);
+      return;
+    }
+
+    if (
+      aiResult?.unlistedSpecies &&
+      cand.name === aiResult.unlistedSpecies.name
+    ) {
+      userPickedSpeciesRef.current = true;
+      setSelectedSpeciesId("");
+      setUseAiUnlisted(true);
+      setSaveError(null);
+      return;
+    }
+
+    setSpeciesQuery(cand.name);
+  }
 
   async function handleLocateNow() {
     setLocating(true);
@@ -440,7 +494,7 @@ export function CaptureRecordModal({
         const slug = `extra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         newCustomSpecies = {
           id: slug,
-          catalogNo: nextExtraCatalogNo,
+          catalogNo: "EX",
           name: activeUnlistedDraft.name,
           latinName: activeUnlistedDraft.latinName,
           family: activeUnlistedDraft.family,
@@ -483,9 +537,73 @@ export function CaptureRecordModal({
     }
   }
 
-  const matchedPresetSpecies = aiResult?.matchedPresetId
-    ? allSpecies.find((s) => s.id === aiResult.matchedPresetId) ?? null
-    : null;
+  function renderCandidateRow(cand: AiCandidate, compact = false) {
+    const candSpecies = cand.matchedPresetId
+      ? allSpecies.find((s) => s.id === cand.matchedPresetId)
+      : null;
+    const isChosen = Boolean(
+      (candSpecies && !useAiUnlisted && selectedSpeciesId === candSpecies.id) ||
+        (useAiUnlisted && aiResult?.unlistedSpecies?.name === cand.name)
+    );
+    const levelMeta = MATCH_LEVEL_META[cand.matchLevel ?? "close"];
+
+    return (
+      <div
+        key={`${cand.name}-${cand.matchedPresetId ?? "custom"}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => handleSelectCandidate(cand)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            handleSelectCandidate(cand);
+          }
+        }}
+        className={`flex w-full cursor-pointer items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
+          isChosen
+            ? "border-moss bg-moss/10"
+            : "border-line-strong bg-sheet hover:border-moss hover:bg-mount/50"
+        }`}
+      >
+        <ReferencePhotoBadge
+          name={cand.name}
+          latinName={cand.latinName || candSpecies?.latinName}
+          compact={compact}
+        />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-serif text-xs font-semibold text-ink">
+              {cand.name}
+            </span>
+            <span
+              className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-medium ${levelMeta.badgeClass}`}
+            >
+              {levelMeta.label}
+            </span>
+            {(cand.latinName || candSpecies?.latinName) && (
+              <span className="truncate font-latin text-[11px] italic text-ink-muted">
+                {cand.latinName || candSpecies?.latinName}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] leading-snug text-ink-muted">
+            {cand.reason}
+          </p>
+        </div>
+
+        <span
+          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+            isChosen
+              ? "bg-moss text-sheet"
+              : "border border-line-strong bg-paper text-moss"
+          }`}
+        >
+          {isChosen ? "已选定" : candSpecies ? "选这个" : "搜一下"}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -565,7 +683,7 @@ export function CaptureRecordModal({
             </div>
           </div>
 
-          {/* 2. AI 植物辨认区 */}
+          {/* 2. AI 植物辨认区（Top-3 排序 + 植物博物分档 + 异步参考图核对） */}
           <section className="mt-4" aria-live="polite">
             {identifying ? (
               <div className="flex items-center gap-3 rounded-xl border border-line-strong bg-paper px-4 py-3.5">
@@ -614,23 +732,21 @@ export function CaptureRecordModal({
               !aiResult.isFlower ? (
                 /* 情形 A：非花卉照片的礼貌提醒 */
                 <div className="rounded-xl border border-clay/35 bg-clay/5 px-4 py-3.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2">
-                      <AlertCircle
-                        className="mt-0.5 h-4 w-4 shrink-0 text-clay"
-                        strokeWidth={1.7}
-                      />
-                      <div>
-                        <p className="text-xs font-medium text-clay">
-                          这张照片看起来不太像花
-                        </p>
-                        <p className="mt-1 text-xs leading-relaxed text-ink">
-                          {aiResult.nonFlowerMessage}
-                        </p>
-                        <p className="mt-1 text-[11px] text-ink-muted">
-                          观察线索：{aiResult.visualClue}
-                        </p>
-                      </div>
+                  <div className="flex items-start gap-2">
+                    <AlertCircle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-clay"
+                      strokeWidth={1.7}
+                    />
+                    <div>
+                      <p className="text-xs font-medium text-clay">
+                        这张照片看起来不太像花
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-ink">
+                        {aiResult.nonFlowerMessage}
+                      </p>
+                      <p className="mt-1 text-[11px] text-ink-muted">
+                        观察线索：{aiResult.visualClue}
+                      </p>
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -659,7 +775,7 @@ export function CaptureRecordModal({
                   </div>
                 </div>
               ) : aiResult.unlistedSpecies && !matchedPresetSpecies ? (
-                /* 情形 B：图鉴外新发现 EX 隐藏款 */
+                /* 情形 B：图鉴外新发现（无流水号，附标准参考图核对 + 可展开相近候选） */
                 <div
                   className={`rounded-xl border px-4 py-3.5 transition-colors ${
                     useAiUnlisted
@@ -668,10 +784,31 @@ export function CaptureRecordModal({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-ochre">
-                      <Sparkles className="h-3.5 w-3.5" strokeWidth={1.7} />
-                      <span>
-                        发现图鉴外新花 · 将新开 {nextExtraCatalogNo} 页
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-ochre">
+                        <Sparkles className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        <span>发现图鉴外新花</span>
+                      </span>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-medium ${
+                          MATCH_LEVEL_META[
+                            aiResult.confidence === "high"
+                              ? "exact"
+                              : aiResult.confidence === "medium"
+                                ? "close"
+                                : "possible"
+                          ].badgeClass
+                        }`}
+                      >
+                        {
+                          MATCH_LEVEL_META[
+                            aiResult.confidence === "high"
+                              ? "exact"
+                              : aiResult.confidence === "medium"
+                                ? "close"
+                                : "possible"
+                          ].label
+                        }
                       </span>
                     </div>
                     <button
@@ -684,23 +821,32 @@ export function CaptureRecordModal({
                     </button>
                   </div>
 
-                  <div className="mt-2.5 flex items-baseline gap-2">
-                    <span className="font-serif text-base font-semibold text-ink">
-                      {aiResult.unlistedSpecies.name}
-                    </span>
-                    <span className="font-latin text-xs italic text-ink-muted">
-                      {aiResult.unlistedSpecies.latinName}
-                    </span>
+                  <div className="mt-2.5 flex items-start gap-3">
+                    <ReferencePhotoBadge
+                      name={aiResult.unlistedSpecies.name}
+                      latinName={aiResult.unlistedSpecies.latinName}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="font-serif text-base font-semibold text-ink">
+                          {aiResult.unlistedSpecies.name}
+                        </span>
+                        <span className="font-latin text-xs italic text-ink-muted">
+                          {aiResult.unlistedSpecies.latinName}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-ink-muted">
+                        {aiResult.unlistedSpecies.family} ·{" "}
+                        {aiResult.unlistedSpecies.genus} · 花期{" "}
+                        {aiResult.unlistedSpecies.bloomPeriod}
+                      </p>
+                      <p className="mt-1.5 text-xs leading-relaxed text-ink">
+                        “{aiResult.unlistedSpecies.flowerLanguage}”
+                      </p>
+                    </div>
                   </div>
-                  <p className="mt-1 text-[11px] text-ink-muted">
-                    {aiResult.unlistedSpecies.family} ·{" "}
-                    {aiResult.unlistedSpecies.genus} · 花期{" "}
-                    {aiResult.unlistedSpecies.bloomPeriod}
-                  </p>
-                  <p className="mt-1.5 text-xs leading-relaxed text-ink">
-                    “{aiResult.unlistedSpecies.flowerLanguage}”
-                  </p>
-                  <p className="mt-1.5 text-[11px] text-ink-muted">
+
+                  <p className="mt-2 text-[11px] leading-relaxed text-ink-muted">
                     观察线索：{aiResult.visualClue}
                   </p>
 
@@ -724,8 +870,8 @@ export function CaptureRecordModal({
                       )}
                       <span>
                         {useAiUnlisted
-                          ? `已选定新开 ${nextExtraCatalogNo} 页`
-                          : `按此新发现新开 ${nextExtraCatalogNo} 页`}
+                          ? "已选定为「新发现」入册"
+                          : "按「新发现」为它新开一页"}
                       </span>
                     </button>
                     <span className="text-[10px] text-ink-muted tabular-nums">
@@ -733,16 +879,47 @@ export function CaptureRecordModal({
                       {(aiResult.meta.latencyMs / 1000).toFixed(1)}s
                     </span>
                   </div>
+
+                  {secondaryCandidates.length > 0 && (
+                    <div className="mt-3 border-t border-ochre/20 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowOtherCandidates((v) => !v)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-ink-muted hover:text-ink"
+                      >
+                        {showOtherCandidates ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {showOtherCandidates
+                            ? "收起相近候选"
+                            : `查看其他 ${secondaryCandidates.length} 个相近候选`}
+                        </span>
+                      </button>
+                      {showOtherCandidates && (
+                        <div className="mt-2 space-y-1.5">
+                          {secondaryCandidates.map((cand) =>
+                            renderCandidateRow(cand, true)
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : aiResult.confidence !== "high" &&
                 aiResult.candidates &&
                 aiResult.candidates.length > 0 ? (
-                /* 情形 C：AI 把握不高，诚实给出 2~3 个候选让用户确认 */
+                /* 情形 C：把握不高，默认展开按把握排序的 Top-3 候选 + 异步标准参考图 */
                 <div className="rounded-xl border border-ochre/45 bg-ochre/5 px-4 py-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ochre">
                       <Sparkles className="h-3.5 w-3.5" strokeWidth={1.7} />
-                      <span>把握不算十足，帮你挑出最接近的几个候选</span>
+                      <span>
+                        按匹配度排出的 {aiResult.candidates.length}{" "}
+                        个候选（可对照右侧参考图点选）
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -758,67 +935,10 @@ export function CaptureRecordModal({
                     观察线索：{aiResult.visualClue}
                   </p>
 
-                  <div className="mt-2.5 space-y-1.5">
-                    {aiResult.candidates.map((cand) => {
-                      const candSpecies = cand.matchedPresetId
-                        ? allSpecies.find((s) => s.id === cand.matchedPresetId)
-                        : null;
-                      const isChosen = Boolean(
-                        candSpecies && selectedSpeciesId === candSpecies.id
-                      );
-                      return (
-                        <button
-                          key={`${cand.name}-${cand.matchedPresetId ?? "custom"}`}
-                          type="button"
-                          onClick={() => {
-                            if (candSpecies) {
-                              userPickedSpeciesRef.current = true;
-                              setSelectedSpeciesId(candSpecies.id);
-                              setUseAiUnlisted(false);
-                              setSaveError(null);
-                            } else {
-                              setSpeciesQuery(cand.name);
-                            }
-                          }}
-                          className={`flex w-full cursor-pointer items-start justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
-                            isChosen
-                              ? "border-moss bg-moss text-sheet"
-                              : "border-line-strong bg-sheet text-ink hover:border-moss hover:bg-mount/50"
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-baseline gap-1.5">
-                              <span className="font-serif text-xs font-semibold">
-                                {cand.name}
-                              </span>
-                              {cand.latinName && (
-                                <span
-                                  className={`font-latin text-[11px] italic ${
-                                    isChosen ? "text-sheet/80" : "text-ink-muted"
-                                  }`}
-                                >
-                                  {cand.latinName}
-                                </span>
-                              )}
-                            </div>
-                            <p
-                              className={`mt-0.5 text-[11px] ${
-                                isChosen ? "text-sheet/90" : "text-ink-muted"
-                              }`}
-                            >
-                              {cand.reason}
-                            </p>
-                          </div>
-                          <span
-                            className={`mt-0.5 shrink-0 text-[11px] font-medium ${
-                              isChosen ? "text-sheet" : "text-moss"
-                            }`}
-                          >
-                            {isChosen ? "已选定" : candSpecies ? "选这个" : "搜一下"}
-                          </span>
-                        </button>
-                      );
-                    })}
+                  <div className="mt-2.5 space-y-2">
+                    {aiResult.candidates.map((cand) =>
+                      renderCandidateRow(cand, false)
+                    )}
                   </div>
 
                   <p className="mt-2 text-right text-[10px] text-ink-muted tabular-nums">
@@ -827,14 +947,18 @@ export function CaptureRecordModal({
                   </p>
                 </div>
               ) : matchedPresetSpecies ? (
-                /* 情形 D：高置信度秒认预设花种 */
+                /* 情形 D：特征吻合（高把握）秒认预设花种 + 参考图对比 + 折叠第 2、3 名懒加载 */
                 <div className="rounded-xl border border-moss/35 bg-moss/6 px-4 py-3.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-moss">
-                      <Sparkles className="h-3.5 w-3.5" strokeWidth={1.7} />
-                      <span>
-                        AI 认出是「{matchedPresetSpecies.name}」（
-                        {matchedPresetSpecies.catalogNo}）
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-moss">
+                        <Sparkles className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        <span>AI 认出是「{matchedPresetSpecies.name}」</span>
+                      </span>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-medium ${MATCH_LEVEL_META.exact.badgeClass}`}
+                      >
+                        {MATCH_LEVEL_META.exact.label}
                       </span>
                     </div>
                     <button
@@ -846,16 +970,60 @@ export function CaptureRecordModal({
                       <span>重认</span>
                     </button>
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink">
-                    观察线索：{aiResult.visualClue}
-                  </p>
-                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-ink-muted">
-                    <span>如果觉得不太对，直接在下面改选就行。</span>
+
+                  <div className="mt-2.5 flex items-start gap-3">
+                    <ReferencePhotoBadge
+                      name={matchedPresetSpecies.name}
+                      latinName={matchedPresetSpecies.latinName}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-latin text-xs italic text-ink-muted">
+                        {matchedPresetSpecies.latinName} ·{" "}
+                        <span className="font-sans not-italic">
+                          {matchedPresetSpecies.family}
+                        </span>
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink">
+                        观察线索：{aiResult.visualClue}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-muted">
+                    {secondaryCandidates.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowOtherCandidates((v) => !v)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-moss hover:underline"
+                      >
+                        {showOtherCandidates ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {showOtherCandidates
+                            ? "收起相近候选"
+                            : `查看其他 ${secondaryCandidates.length} 个相近候选`}
+                        </span>
+                      </button>
+                    ) : (
+                      <span>如果和参考图不像，直接在下面改选就行。</span>
+                    )}
                     <span className="tabular-nums">
                       {aiResult.meta.model} ·{" "}
                       {(aiResult.meta.latencyMs / 1000).toFixed(1)}s
                     </span>
                   </div>
+
+                  {/* 折叠展开后才渲染第 2、3 名，参考图按需懒加载不浪费请求 */}
+                  {showOtherCandidates && secondaryCandidates.length > 0 && (
+                    <div className="mt-2.5 space-y-1.5 border-t border-moss/20 pt-2.5">
+                      {secondaryCandidates.map((cand) =>
+                        renderCandidateRow(cand, true)
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : null
             ) : (
@@ -886,13 +1054,13 @@ export function CaptureRecordModal({
               </label>
               {activeUnlistedDraft ? (
                 <span className="text-xs font-medium text-ochre">
-                  将新开隐藏页：{nextExtraCatalogNo} {activeUnlistedDraft.name}
+                  将新开「新发现 · {activeUnlistedDraft.name}」
                 </span>
               ) : selectedSpecies ? (
                 <span className="text-xs font-medium text-moss">
                   {existingSightingsCount > 0
                     ? `已选：${selectedSpecies.name}（第 ${existingSightingsCount + 1} 次遇见）`
-                    : `将点亮 ${selectedSpecies.catalogNo} ${selectedSpecies.name}`}
+                    : `将点亮 ${selectedSpecies.name}`}
                 </span>
               ) : (
                 <span className="text-xs text-ochre">请确认花种</span>
@@ -962,7 +1130,7 @@ export function CaptureRecordModal({
 
               {filteredSpecies.length === 0 && (
                 <p className="col-span-full py-4 text-center text-xs text-ink-muted">
-                  图鉴里没搜到“{speciesQuery}”。可以清空搜索词，或点上方「重认」让 AI 生成 EX 新发现页。
+                  图鉴里没搜到“{speciesQuery}”。可以清空搜索词，或点上方「重认」让 AI 生成新发现页。
                 </p>
               )}
             </div>
@@ -1149,7 +1317,7 @@ export function CaptureRecordModal({
               {saving
                 ? "正在入册…"
                 : activeUnlistedDraft
-                  ? `收入并新开 ${nextExtraCatalogNo}`
+                  ? "按新发现收入标本册"
                   : "收入标本册"}
             </span>
           </button>

@@ -211,16 +211,20 @@ export async function setSpeciesCoverInDb(
   }
 }
 
-/** 删除一条采集记录，并自动维护封面或还原未点亮状态 */
+/** 删除一条采集记录，并自动维护封面或还原未点亮状态；若删光的是图鉴外新发现的最后一张，一并彻底清除其花种记录不留空壳 */
 export async function deleteSightingFromDb(
   speciesId: string,
   sightingId: string
 ): Promise<void> {
   const db = await openDatabase();
   try {
-    const tx = db.transaction([STORE_SIGHTINGS, STORE_SPECIES_META], "readwrite");
+    const tx = db.transaction(
+      [STORE_SIGHTINGS, STORE_SPECIES_META, STORE_CUSTOM_SPECIES],
+      "readwrite"
+    );
     const sightingStore = tx.objectStore(STORE_SIGHTINGS);
     const metaStore = tx.objectStore(STORE_SPECIES_META);
+    const customSpeciesStore = tx.objectStore(STORE_CUSTOM_SPECIES);
 
     sightingStore.delete(sightingId);
 
@@ -235,6 +239,8 @@ export async function deleteSightingFromDb(
 
     if (filtered.length === 0) {
       metaStore.delete(speciesId);
+      // 48 种精选花不在此表，delete 为安全空操作；图鉴外新发现则会连壳一起彻底清除
+      customSpeciesStore.delete(speciesId);
     } else {
       const meta = await promisifyRequest(
         metaStore.get(speciesId) as IDBRequest<SpeciesMetaRecord | undefined>
