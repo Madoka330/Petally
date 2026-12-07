@@ -25,17 +25,45 @@ export interface FlowerSpecies {
   isPreset: boolean;
 }
 
+/** 采集坐标（统一使用国际标准 WGS-84，方便与开源地图对齐，也为后续国内底图留转换口） */
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+  source: "exif" | "gps" | "manual";
+}
+
+/** 常用 / 附近地点快捷胶囊 */
+export interface PlaceSuggestion {
+  locationNote: string;
+  city?: string;
+  useCount: number;
+  lastUsedAt: number;
+  distanceMeters?: number;
+  isNearby: boolean;
+}
+
 /** 单次拍照采集记录（同一种花可以遇见很多次） */
 export interface FlowerSighting {
   id: string;
   speciesId: string;
-  /** 真实照片 DataURL/BlobURL；阶段 1.5 演示模式可为空，改由示例标本纸面承载 */
+  /** 压缩后的主照片 DataURL；演示模式可为空，改由示例标本纸面承载 */
   photoUrl?: string;
+  /** 轻量缩略图 DataURL（用于图鉴网格与阶段 4 地图叠放圆片） */
+  thumbUrl?: string;
+  /** 展示用采集日期，例如 2026.04.06 */
   capturedAt: string;
+  /** 写入时间戳（用于时间轴排序与常用地名推荐） */
+  createdAt?: number;
   /** 细分品种注记，例如“染井吉野樱” */
   cultivarNote?: string;
-  /** 拍摄地点随记，例如“小区东门林荫道” */
+  /** 所在城市，例如“杭州”（供阶段 4 顶部「已点亮城市」条使用） */
+  city?: string;
+  /** 自定义地点称呼，例如“图书馆东侧草坪” */
   locationNote?: string;
+  /** 经纬度坐标（供阶段 4 赏花地图落点） */
+  coordinates?: GeoPoint;
+  /** 用户写下的采集手记 / 当时心情（选填，随时可补写或修改） */
+  fieldNote?: string;
   isDemo?: boolean;
 }
 

@@ -1,23 +1,52 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calendar, Camera, Check, ChevronLeft, MapPin, X } from "lucide-react";
+import {
+  Calendar,
+  Camera,
+  Check,
+  ChevronLeft,
+  MapPin,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { COLOR_META, SEASON_META } from "@/data/flowers";
-import type { CollectedEntry, FlowerSpecies } from "@/types/flower";
+import type {
+  CollectedEntry,
+  FlowerSighting,
+  FlowerSpecies,
+  PlaceSuggestion,
+} from "@/types/flower";
+
+export type SightingEditPatch = Partial<
+  Pick<FlowerSighting, "city" | "locationNote" | "fieldNote" | "cultivarNote">
+>;
 
 interface SpecimenDetailModalProps {
   species: FlowerSpecies;
   entry?: CollectedEntry;
+  placeSuggestions?: PlaceSuggestion[];
   onClose: () => void;
   onSetCover: (speciesId: string, sightingId: string) => void;
-  onRequestCapture: (speciesName: string) => void;
+  onUpdateSighting?: (
+    speciesId: string,
+    sightingId: string,
+    patch: SightingEditPatch
+  ) => Promise<void>;
+  onDeleteSighting?: (speciesId: string, sightingId: string) => Promise<void>;
+  onRequestCapture: (speciesId: string) => void;
 }
 
 export function SpecimenDetailModal({
   species,
   entry,
+  placeSuggestions = [],
   onClose,
   onSetCover,
+  onUpdateSighting,
+  onDeleteSighting,
   onRequestCapture,
 }: SpecimenDetailModalProps) {
   const isCollected = Boolean(entry && entry.sightings.length > 0);
@@ -27,15 +56,34 @@ export function SpecimenDetailModal({
     defaultSightingId
   );
 
-  // Sync active sighting when entry or species changes
+  // 编辑当前采集记录（地点 + 手记 + 品种注记）
+  const [isEditing, setIsEditing] = useState(false);
+  const [editCity, setEditCity] = useState("");
+  const [editLocationNote, setEditLocationNote] = useState("");
+  const [editFieldNote, setEditFieldNote] = useState("");
+  const [editCultivarNote, setEditCultivarNote] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // 删除记录两步温和确认
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   const activeSighting =
     entry?.sightings.find((s) => s.id === activeSightingId) ??
     entry?.sightings.find((s) => s.id === entry.coverSightingId) ??
     entry?.sightings[0];
 
+  const isRealSighting = Boolean(activeSighting && !activeSighting.isDemo);
+
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (isEditing) {
+          setIsEditing(false);
+        } else {
+          onClose();
+        }
+      }
     }
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -44,10 +92,54 @@ export function SpecimenDetailModal({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, isEditing]);
+
+  function startEditing(sighting: FlowerSighting) {
+    setEditCity(sighting.city ?? "");
+    setEditLocationNote(sighting.locationNote ?? "");
+    setEditFieldNote(sighting.fieldNote ?? "");
+    setEditCultivarNote(sighting.cultivarNote ?? "");
+    setConfirmDeleteId(null);
+    setIsEditing(true);
+  }
+
+  async function handleSaveEdit() {
+    if (!activeSighting || !onUpdateSighting) return;
+    setSavingEdit(true);
+    try {
+      await onUpdateSighting(species.id, activeSighting.id, {
+        city: editCity.trim() || undefined,
+        locationNote: editLocationNote.trim() || undefined,
+        fieldNote: editFieldNote.trim() || undefined,
+        cultivarNote: editCultivarNote.trim() || undefined,
+      });
+      setIsEditing(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleConfirmDelete(sightingId: string) {
+    if (!onDeleteSighting) return;
+    setDeletingId(sightingId);
+    try {
+      await onDeleteSighting(species.id, sightingId);
+      setConfirmDeleteId(null);
+      setIsEditing(false);
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   const colorInfo = COLOR_META[species.colorGroup];
   const seasonInfo = SEASON_META[species.season];
+
+  const formattedPlace = [
+    activeSighting?.city,
+    activeSighting?.locationNote,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div
@@ -74,8 +166,7 @@ export function SpecimenDetailModal({
 
           <div className="flex items-center gap-3">
             <span className="text-xs text-ink-muted tabular-nums">
-              {species.catalogNo} ·{" "}
-              {isCollected ? "已点亮" : "尚未采集"}
+              {species.catalogNo} · {isCollected ? "已点亮" : "尚未采集"}
             </span>
             <button
               type="button"
@@ -125,7 +216,7 @@ export function SpecimenDetailModal({
                         {species.latinName}
                       </p>
                       <p className="mt-1.5 text-xs text-ink-muted">
-                        演示标本纸面 · 阶段 2 起这里会展示你亲手拍下的照片
+                        演示标本纸面 · 拍下真花后这里会裱装你的实拍照片
                       </p>
                     </div>
                   )}
@@ -137,14 +228,146 @@ export function SpecimenDetailModal({
                     <Calendar className="h-3.5 w-3.5" strokeWidth={1.5} />
                     <span>采集于 {activeSighting.capturedAt}</span>
                   </span>
-                  {activeSighting.locationNote && (
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>{activeSighting.locationNote}</span>
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {formattedPlace && (
+                      <span className="inline-flex items-center gap-1 text-ink">
+                        <MapPin
+                          className="h-3.5 w-3.5 text-moss"
+                          strokeWidth={1.6}
+                        />
+                        <span>{formattedPlace}</span>
+                      </span>
+                    )}
+                    {activeSighting.coordinates && (
+                      <span className="rounded bg-mount px-1.5 py-0.5 text-[10px] text-moss">
+                        已记坐标
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* 采集手记 / 在线补写与修改 */}
+              {isEditing && isRealSighting ? (
+                <div className="mt-4 rounded-xl border border-moss/40 bg-paper p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-moss">
+                      编辑本次采集标签与手记
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditing(false)}
+                      className="cursor-pointer text-xs text-ink-muted hover:text-ink"
+                    >
+                      取消
+                    </button>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={editCity}
+                      onChange={(e) => setEditCity(e.target.value)}
+                      placeholder="城市"
+                      className="h-9 rounded-lg border border-line-strong bg-sheet px-2.5 text-xs text-ink focus:border-moss focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={editLocationNote}
+                      onChange={(e) => setEditLocationNote(e.target.value)}
+                      placeholder="自定义地点称呼"
+                      className="col-span-2 h-9 rounded-lg border border-line-strong bg-sheet px-2.5 text-xs text-ink focus:border-moss focus:outline-none"
+                    />
+                  </div>
+
+                  {placeSuggestions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {placeSuggestions.map((item) => (
+                        <button
+                          key={item.locationNote}
+                          type="button"
+                          onClick={() => {
+                            setEditLocationNote(item.locationNote);
+                            if (item.city && !editCity.trim()) {
+                              setEditCity(item.city);
+                            }
+                          }}
+                          className="cursor-pointer rounded-full border border-line-strong bg-sheet px-2.5 py-0.5 text-[11px] text-ink hover:border-moss hover:bg-mount"
+                        >
+                          {item.locationNote}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={2}
+                    value={editFieldNote}
+                    onChange={(e) => setEditFieldNote(e.target.value)}
+                    placeholder="补写一句当时的画面、天气或心情…"
+                    className="mt-2.5 w-full resize-none rounded-lg border border-line-strong bg-sheet px-3 py-2 text-xs leading-relaxed text-ink focus:border-moss focus:outline-none"
+                  />
+
+                  <input
+                    type="text"
+                    value={editCultivarNote}
+                    onChange={(e) => setEditCultivarNote(e.target.value)}
+                    placeholder="细分品种注记（选填）"
+                    className="mt-2 h-9 w-full rounded-lg border border-line bg-sheet px-2.5 text-xs text-ink focus:border-moss focus:outline-none"
+                  />
+
+                  <div className="mt-3 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={() => setIsEditing(false)}
+                      className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line-strong bg-sheet px-3 text-xs text-ink hover:bg-mount"
+                    >
+                      放弃
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={handleSaveEdit}
+                      className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-moss px-3.5 text-xs font-medium text-sheet hover:bg-moss-hover disabled:opacity-60"
+                    >
+                      {savingEdit ? "保存中…" : "保存修改"}
+                    </button>
+                  </div>
+                </div>
+              ) : activeSighting.fieldNote ? (
+                <div className="mt-4 rounded-xl border border-line bg-paper/80 px-4 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      采集手记
+                    </span>
+                    {isRealSighting && onUpdateSighting && (
+                      <button
+                        type="button"
+                        onClick={() => startEditing(activeSighting)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted hover:text-moss"
+                      >
+                        <Pencil className="h-3 w-3" strokeWidth={1.6} />
+                        <span>修改</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-sm leading-relaxed text-ink">
+                    {activeSighting.fieldNote}
+                  </p>
+                </div>
+              ) : isRealSighting && onUpdateSighting ? (
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => startEditing(activeSighting)}
+                    className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs text-ink-muted transition-colors hover:bg-mount hover:text-ink"
+                  >
+                    <Pencil className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    <span>补写一句采集手记或修改地点</span>
+                  </button>
+                </div>
+              ) : null}
 
               {/* 中文花名与拉丁学名 */}
               <div className="mt-6">
@@ -204,26 +427,42 @@ export function SpecimenDetailModal({
                 </div>
               </dl>
 
-              {/* 我的采集时间轴（再次遇见记录 + 换封面） */}
+              {/* 我的采集时间轴（再次遇见记录 + 换封面 + 再拍一张） */}
               {entry && (
                 <div className="mt-7 border-t border-line pt-5">
-                  <div className="flex items-baseline justify-between">
-                    <h3 className="text-xs font-medium text-ink-muted">
-                      采集记录
-                    </h3>
-                    <span className="text-xs text-ink-muted tabular-nums">
-                      共遇见 {entry.sightings.length} 次
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-baseline gap-2">
+                      <h3 className="text-xs font-medium text-ink-muted">
+                        采集记录
+                      </h3>
+                      <span className="text-xs text-ink-muted tabular-nums">
+                        共遇见 {entry.sightings.length} 次
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onRequestCapture(species.id)}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-line-strong bg-paper px-3 text-xs font-medium text-ink transition-colors hover:border-moss hover:bg-mount"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-moss" strokeWidth={1.8} />
+                      <span>记录新一次遇见</span>
+                    </button>
                   </div>
 
                   <div className="mt-3 space-y-2">
                     {entry.sightings.map((sighting, idx) => {
                       const isCurrentView = sighting.id === activeSighting.id;
                       const isCover = sighting.id === entry.coverSightingId;
+                      const thumb = sighting.thumbUrl || sighting.photoUrl;
+                      const rowPlace = [sighting.city, sighting.locationNote]
+                        .filter(Boolean)
+                        .join(" · ");
+
                       return (
                         <div
                           key={sighting.id}
-                          className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                          className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
                             isCurrentView
                               ? "border-moss bg-paper"
                               : "border-line bg-sheet hover:bg-paper"
@@ -231,47 +470,84 @@ export function SpecimenDetailModal({
                         >
                           <button
                             type="button"
-                            onClick={() => setActiveSightingId(sighting.id)}
+                            onClick={() => {
+                              setActiveSightingId(sighting.id);
+                              setIsEditing(false);
+                              setConfirmDeleteId(null);
+                            }}
                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                           >
-                            <span
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line text-xs text-ink-muted tabular-nums"
-                              style={{
-                                backgroundColor: `${species.colorSwatch}2E`,
-                              }}
-                            >
-                              #{idx + 1}
-                            </span>
+                            {thumb ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={thumb}
+                                alt={`${species.name} 第 ${idx + 1} 次采集`}
+                                className="h-9 w-9 shrink-0 rounded-md border border-line object-cover"
+                              />
+                            ) : (
+                              <span
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line text-xs text-ink-muted tabular-nums"
+                                style={{
+                                  backgroundColor: `${species.colorSwatch}2E`,
+                                }}
+                              >
+                                #{idx + 1}
+                              </span>
+                            )}
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium text-ink">
                                 {sighting.cultivarNote || species.name}
                               </p>
-                              <p className="text-xs text-ink-muted tabular-nums">
+                              <p className="truncate text-xs text-ink-muted tabular-nums">
                                 {sighting.capturedAt}
-                                {sighting.locationNote
-                                  ? ` · ${sighting.locationNote}`
-                                  : ""}
+                                {rowPlace ? ` · ${rowPlace}` : ""}
                               </p>
                             </div>
                           </button>
 
-                          {isCover ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-mount px-2.5 py-1 text-xs font-medium text-moss">
-                              <Check className="h-3 w-3" strokeWidth={2} />
-                              <span>当前封面</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSetCover(species.id, sighting.id);
-                                setActiveSightingId(sighting.id);
-                              }}
-                              className="min-h-8 shrink-0 cursor-pointer rounded-full border border-line-strong bg-sheet px-2.5 py-1 text-xs text-ink transition-colors hover:bg-mount"
-                            >
-                              设为封面
-                            </button>
-                          )}
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {isCover ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-mount px-2.5 py-1 text-xs font-medium text-moss">
+                                <Check className="h-3 w-3" strokeWidth={2} />
+                                <span>当前封面</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSetCover(species.id, sighting.id);
+                                  setActiveSightingId(sighting.id);
+                                }}
+                                className="min-h-8 cursor-pointer rounded-full border border-line-strong bg-sheet px-2.5 py-1 text-xs text-ink transition-colors hover:bg-mount"
+                              >
+                                设为封面
+                              </button>
+                            )}
+
+                            {!sighting.isDemo && onDeleteSighting && (
+                              confirmDeleteId === sighting.id ? (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === sighting.id}
+                                  onClick={() => handleConfirmDelete(sighting.id)}
+                                  className="min-h-8 cursor-pointer rounded-full border border-clay/40 bg-clay px-2.5 py-1 text-xs font-medium text-sheet hover:opacity-90 disabled:opacity-50"
+                                >
+                                  {deletingId === sighting.id
+                                    ? "删除中"
+                                    : "确认删除"}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label="删除这条记录"
+                                  onClick={() => setConfirmDeleteId(sighting.id)}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-clay/10 hover:text-clay"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                                </button>
+                              )
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -299,7 +575,7 @@ export function SpecimenDetailModal({
                   这一页标本还空着
                 </p>
                 <p className="mt-1 text-xs text-ink-muted">
-                  拍到它并识别确认后，就会用你的照片点亮
+                  拍下或从相册挑一张它的照片，就能立刻点亮这一格
                 </p>
               </div>
 
@@ -348,7 +624,7 @@ export function SpecimenDetailModal({
 
               <button
                 type="button"
-                onClick={() => onRequestCapture(species.name)}
+                onClick={() => onRequestCapture(species.id)}
                 className="mt-6 inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-moss px-4 text-sm font-medium text-sheet transition-colors hover:bg-moss-hover active:scale-[0.99]"
               >
                 <Camera className="h-4 w-4" strokeWidth={1.6} />

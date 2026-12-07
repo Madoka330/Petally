@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   Calendar,
   Camera,
@@ -8,6 +8,7 @@ import {
   EyeOff,
   ImagePlus,
   Layers,
+  Loader2,
   Palette,
 } from "lucide-react";
 import {
@@ -16,15 +17,35 @@ import {
   PRESET_FLOWERS,
   SEASON_META,
 } from "@/data/flowers";
+import {
+  deleteSightingFromDb,
+  loadHerbariumSnapshot,
+  saveSightingToDb,
+  setSpeciesCoverInDb,
+  updateSightingInDb,
+} from "@/lib/db";
+import { extractExifMetadata } from "@/lib/exif";
+import {
+  compressFlowerPhoto,
+  formatTodaySpecimenDate,
+  type CompressedFlowerPhoto,
+} from "@/lib/image";
+import { buildPlaceSuggestions } from "@/lib/location";
 import type {
   CollectedEntry,
   CollectionFilter,
   ColorKey,
+  FlowerSighting,
   FlowerSpecies,
+  GeoPoint,
   GroupByMode,
   SeasonKey,
 } from "@/types/flower";
-import { SpecimenDetailModal } from "./SpecimenDetailModal";
+import { CaptureRecordModal } from "./CaptureRecordModal";
+import {
+  SpecimenDetailModal,
+  type SightingEditPatch,
+} from "./SpecimenDetailModal";
 
 interface FlowerGroup {
   key: string;
@@ -33,6 +54,14 @@ interface FlowerGroup {
   swatch?: string;
   items: FlowerSpecies[];
   collectedCount: number;
+}
+
+interface PendingDraft {
+  photo: CompressedFlowerPhoto;
+  initialDate: string;
+  initialCoords?: GeoPoint;
+  autoTryGps: boolean;
+  preselectedSpeciesId: string | null;
 }
 
 const GROUP_TABS: { id: GroupByMode; label: string; icon: typeof Calendar }[] =
@@ -51,27 +80,96 @@ const FILTER_TABS: { id: CollectionFilter; label: string }[] = [
 export function HerbariumWall() {
   const [groupBy, setGroupBy] = useState<GroupByMode>("season");
   const [filter, setFilter] = useState<CollectionFilter>("all");
+
+  // 真实本地数据库状态（IndexedDB）
+  const [dbLoaded, setDbLoaded] = useState(false);
+  const [realCollection, setRealCollection] = useState<
+    Record<string, CollectedEntry>
+  >({});
+  const [customSpecies, setCustomSpecies] = useState<FlowerSpecies[]>([]);
+
+  // 演示预览状态（仅在尚未采集真花时可开启体验，绝不污染真实数据）
   const [previewDemo, setPreviewDemo] = useState<boolean>(false);
   const [demoEntries, setDemoEntries] = useState<
     Record<string, CollectedEntry>
   >(DEMO_COLLECTED_ENTRIES);
+
   const [selectedSpeciesId, setSelectedSpeciesId] = useState<string | null>(
     null
   );
-  const [captureNotice, setCaptureNotice] = useState<string | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<PendingDraft | null>(null);
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const activeCollection = useMemo<Record<string, CollectedEntry>>(
-    () => (previewDemo ? demoEntries : {}),
-    [previewDemo, demoEntries]
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const albumInputRef = useRef<HTMLInputElement>(null);
+  const nextCaptureSpeciesIdRef = useRef<string | null>(null);
+  const nextCaptureFromCameraRef = useRef<boolean>(false);
+
+  // 启动时从浏览器 IndexedDB 恢复已收集的花卉与照片
+  useEffect(() => {
+    let cancelled = false;
+    loadHerbariumSnapshot()
+      .then((snapshot) => {
+        if (cancelled) return;
+        setRealCollection(snapshot.collection);
+        setCustomSpecies(snapshot.customSpecies);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatusNotice("读取本地标本库时遇到一点小问题，刷新页面试试。");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDbLoaded(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 温和提示条 5 秒自动收起
+  useEffect(() => {
+    if (!statusNotice) return;
+    const timer = setTimeout(() => setStatusNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [statusNotice]);
+
+  const allSpecies = useMemo<FlowerSpecies[]>(
+    () => [...PRESET_FLOWERS, ...customSpecies],
+    [customSpecies]
   );
 
-  const totalCount = PRESET_FLOWERS.length;
+  const realCollectedSpeciesCount = Object.keys(realCollection).length;
+  const totalRealSightings = useMemo(
+    () =>
+      Object.values(realCollection).reduce(
+        (sum, entry) => sum + entry.sightings.length,
+        0
+      ),
+    [realCollection]
+  );
+
+  const isDemoActive = previewDemo && realCollectedSpeciesCount === 0;
+
+  const activeCollection = useMemo<Record<string, CollectedEntry>>(
+    () => (isDemoActive ? demoEntries : realCollection),
+    [isDemoActive, demoEntries, realCollection]
+  );
+
+  const placeSuggestions = useMemo(
+    () => buildPlaceSuggestions(realCollection, undefined, 5),
+    [realCollection]
+  );
+
+  const totalCount = allSpecies.length;
   const collectedCount = Object.keys(activeCollection).length;
   const progressPercent =
     totalCount > 0 ? Math.round((collectedCount / totalCount) * 100) : 0;
 
   const groupedFlowers = useMemo<FlowerGroup[]>(() => {
-    const filtered = PRESET_FLOWERS.filter((flower) => {
+    const filtered = allSpecies.filter((flower) => {
       const isLit = Boolean(activeCollection[flower.id]);
       if (filter === "collected") return isLit;
       if (filter === "uncollected") return !isLit;
@@ -83,7 +181,9 @@ export function HerbariumWall() {
       return seasons
         .map((season) => {
           const items = filtered.filter((f) => f.season === season);
-          const lit = items.filter((f) => Boolean(activeCollection[f.id])).length;
+          const lit = items.filter((f) =>
+            Boolean(activeCollection[f.id])
+          ).length;
           return {
             key: season,
             title: `${SEASON_META[season].label}季`,
@@ -106,7 +206,9 @@ export function HerbariumWall() {
       return colors
         .map((color) => {
           const items = filtered.filter((f) => f.colorGroup === color);
-          const lit = items.filter((f) => Boolean(activeCollection[f.id])).length;
+          const lit = items.filter((f) =>
+            Boolean(activeCollection[f.id])
+          ).length;
           return {
             key: color,
             title: COLOR_META[color].label,
@@ -127,7 +229,9 @@ export function HerbariumWall() {
     }
 
     return Array.from(byFamily.entries())
-      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "zh-CN"))
+      .sort(
+        (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "zh-CN")
+      )
       .map(([family, items]) => ({
         key: family,
         title: family,
@@ -135,32 +239,148 @@ export function HerbariumWall() {
         collectedCount: items.filter((f) => Boolean(activeCollection[f.id]))
           .length,
       }));
-  }, [activeCollection, filter, groupBy]);
+  }, [activeCollection, allSpecies, filter, groupBy]);
 
   const selectedSpecies = selectedSpeciesId
-    ? PRESET_FLOWERS.find((f) => f.id === selectedSpeciesId) ?? null
+    ? allSpecies.find((f) => f.id === selectedSpeciesId) ?? null
     : null;
 
-  function handleSetCover(speciesId: string, sightingId: string) {
-    setDemoEntries((prev) => {
-      const target = prev[speciesId];
-      if (!target) return prev;
-      return {
-        ...prev,
-        [speciesId]: {
-          ...target,
-          coverSightingId: sightingId,
-        },
-      };
-    });
+  function triggerPhotoPicker(
+    mode: "camera" | "album",
+    preselectedSpeciesId: string | null = null
+  ) {
+    nextCaptureSpeciesIdRef.current = preselectedSpeciesId;
+    nextCaptureFromCameraRef.current = mode === "camera";
+    const input =
+      mode === "camera" ? cameraInputRef.current : albumInputRef.current;
+    if (input) {
+      input.value = "";
+      input.click();
+    }
   }
 
-  function showStage2Notice(message: string) {
-    setCaptureNotice(message);
+  async function handleFileSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setStatusNotice("请选择常见图片格式（JPG、PNG、WebP 等）。");
+      return;
+    }
+
+    setProcessingPhoto(true);
+    setStatusNotice(null);
+
+    try {
+      const [exifMeta, compressed] = await Promise.all([
+        extractExifMetadata(file),
+        compressFlowerPhoto(file),
+      ]);
+
+      setPendingDraft({
+        photo: compressed,
+        initialDate: exifMeta.capturedAt || formatTodaySpecimenDate(),
+        initialCoords: exifMeta.coordinates,
+        autoTryGps: nextCaptureFromCameraRef.current && !exifMeta.coordinates,
+        preselectedSpeciesId: nextCaptureSpeciesIdRef.current,
+      });
+    } catch (err) {
+      setStatusNotice(
+        err instanceof Error ? err.message : "处理这张照片时出错，请换一张试试。"
+      );
+    } finally {
+      setProcessingPhoto(false);
+    }
+  }
+
+  async function refreshFromDb() {
+    const snapshot = await loadHerbariumSnapshot();
+    setRealCollection(snapshot.collection);
+    setCustomSpecies(snapshot.customSpecies);
+  }
+
+  async function handleSaveSighting(sighting: FlowerSighting) {
+    const wasAlreadyLit = Boolean(
+      realCollection[sighting.speciesId]?.sightings.length
+    );
+    const prevCount = realCollection[sighting.speciesId]?.sightings.length ?? 0;
+
+    await saveSightingToDb(sighting);
+    await refreshFromDb();
+
+    setPreviewDemo(false);
+    setPendingDraft(null);
+    setSelectedSpeciesId(sighting.speciesId);
+
+    const flowerName =
+      allSpecies.find((s) => s.id === sighting.speciesId)?.name ?? "花卉";
+
+    setStatusNotice(
+      wasAlreadyLit
+        ? `已为「${flowerName}」记下第 ${prevCount + 1} 次遇见，保存在本地标本册。`
+        : `已点亮「${flowerName}」并稳稳存入本地标本册！`
+    );
+  }
+
+  async function handleSetCover(speciesId: string, sightingId: string) {
+    if (isDemoActive) {
+      setDemoEntries((prev) => {
+        const target = prev[speciesId];
+        if (!target) return prev;
+        return {
+          ...prev,
+          [speciesId]: {
+            ...target,
+            coverSightingId: sightingId,
+          },
+        };
+      });
+      return;
+    }
+
+    await setSpeciesCoverInDb(speciesId, sightingId);
+    await refreshFromDb();
+  }
+
+  async function handleUpdateSighting(
+    speciesId: string,
+    sightingId: string,
+    patch: SightingEditPatch
+  ) {
+    await updateSightingInDb(sightingId, patch);
+    await refreshFromDb();
+    const flowerName =
+      allSpecies.find((s) => s.id === speciesId)?.name ?? "标本";
+    setStatusNotice(`已更新「${flowerName}」的采集标签与手记。`);
+  }
+
+  async function handleDeleteSighting(speciesId: string, sightingId: string) {
+    await deleteSightingFromDb(speciesId, sightingId);
+    await refreshFromDb();
+    setStatusNotice("已移除这条采集记录。");
   }
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
+      {/* 隐藏的真实相机 / 相册文件选择器 */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleFileSelected}
+        className="hidden"
+        aria-hidden="true"
+      />
+      <input
+        ref={albumInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleFileSelected}
+        className="hidden"
+        aria-hidden="true"
+      />
+
       {/* 顶部栏 */}
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-4 sm:px-8 sm:py-6">
         <div className="flex items-baseline gap-2.5">
@@ -170,30 +390,37 @@ export function HerbariumWall() {
           <span className="text-xs text-ink-muted">花卉标本图鉴</span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setPreviewDemo((v) => !v);
-            setCaptureNotice(null);
-          }}
-          className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-            previewDemo
-              ? "border-moss bg-moss text-sheet hover:bg-moss-hover"
-              : "border-line-strong bg-sheet text-ink hover:bg-mount"
-          }`}
-        >
-          {previewDemo ? (
-            <>
-              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
-              <span>关闭点亮预览</span>
-            </>
-          ) : (
-            <>
-              <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
-              <span>预览点亮效果</span>
-            </>
-          )}
-        </button>
+        {realCollectedSpeciesCount > 0 ? (
+          <span className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line-strong bg-sheet px-3 py-1 text-xs text-ink-muted tabular-nums">
+            <span className="h-2 w-2 rounded-full bg-moss" />
+            <span>本地已存 {totalRealSightings} 帧</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewDemo((v) => !v);
+              setStatusNotice(null);
+            }}
+            className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+              isDemoActive
+                ? "border-moss bg-moss text-sheet hover:bg-moss-hover"
+                : "border-line-strong bg-sheet text-ink hover:bg-mount"
+            }`}
+          >
+            {isDemoActive ? (
+              <>
+                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span>关闭点亮预览</span>
+              </>
+            ) : (
+              <>
+                <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span>预览点亮效果</span>
+              </>
+            )}
+          </button>
+        )}
       </header>
 
       {/* 主体：进度条 + 分类筛选 + 图鉴网格 */}
@@ -206,13 +433,13 @@ export function HerbariumWall() {
                 四季花卉标本册
               </h1>
               <p className="mt-1.5 text-xs text-ink-muted sm:text-sm">
-                拍下身边遇见的每一朵花，逐格点亮预置图鉴；遇上清单外的新花，也会自动新开一页收录。
+                拍下身边遇见的每一朵花，记下地点与一句话，逐格点亮你的本地植物手账。
               </p>
             </div>
 
             <div className="flex items-baseline gap-2">
               <span className="text-xs text-ink-muted">
-                {previewDemo ? "预览进度" : "已点亮"}
+                {isDemoActive ? "预览进度" : dbLoaded ? "已点亮" : "读取中"}
               </span>
               <span className="font-serif text-xl font-semibold text-ink tabular-nums">
                 {collectedCount}
@@ -290,16 +517,16 @@ export function HerbariumWall() {
               这一筛选下还没有已点亮的标本
             </p>
             <p className="mt-2 text-xs leading-relaxed text-ink-muted">
-              你可以点右上角的“预览点亮效果”先看看已点亮手账的样子，或切回“全部”查看 24 种待采集花卉。
+              点下方「拍一朵花」或「选照片」即可点亮你的第一格真实标本，也可以先切换“全部”逛逛 24 种四季花卉。
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setPreviewDemo(true)}
+                onClick={() => triggerPhotoPicker("album")}
                 className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-moss px-4 text-xs font-medium text-sheet hover:bg-moss-hover"
               >
-                <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
-                <span>开启点亮预览</span>
+                <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span>选一张花照点亮</span>
               </button>
               <button
                 type="button"
@@ -345,6 +572,8 @@ export function HerbariumWall() {
                           (s) => s.id === entry.coverSightingId
                         ) ?? entry.sightings[0]
                       : null;
+                    const coverImage =
+                      coverSighting?.thumbUrl || coverSighting?.photoUrl;
 
                     return (
                       <button
@@ -398,10 +627,10 @@ export function HerbariumWall() {
                           }`}
                         >
                           {isLit && coverSighting ? (
-                            coverSighting.photoUrl ? (
+                            coverImage ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
-                                src={coverSighting.photoUrl}
+                                src={coverImage}
                                 alt={flower.name}
                                 className="h-full w-full object-cover"
                               />
@@ -489,31 +718,35 @@ export function HerbariumWall() {
 
       {/* 底部常驻「拍一朵花」悬浮操作栏（大拇指顺手够得着） */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {captureNotice && (
+        {(processingPhoto || statusNotice) && (
           <div
             role="status"
-            className="pointer-events-auto mb-2.5 flex max-w-md items-center gap-3 rounded-xl border border-line-strong bg-sheet px-4 py-2.5 text-xs leading-relaxed text-ink"
+            className="pointer-events-auto mb-2.5 flex max-w-md items-center gap-2.5 rounded-xl border border-line-strong bg-sheet px-4 py-2.5 text-xs leading-relaxed text-ink"
           >
-            <span className="flex-1">{captureNotice}</span>
-            <button
-              type="button"
-              onClick={() => setCaptureNotice(null)}
-              className="shrink-0 cursor-pointer font-medium text-moss hover:text-moss-hover"
-            >
-              知道了
-            </button>
+            {processingPhoto && (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-moss" />
+            )}
+            <span className="flex-1">
+              {processingPhoto ? "正在读取照片信息并压片整理…" : statusNotice}
+            </span>
+            {!processingPhoto && statusNotice && (
+              <button
+                type="button"
+                onClick={() => setStatusNotice(null)}
+                className="shrink-0 cursor-pointer font-medium text-moss hover:text-moss-hover"
+              >
+                好
+              </button>
+            )}
           </div>
         )}
 
         <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line-strong bg-sheet/95 p-1.5 backdrop-blur-sm">
           <button
             type="button"
-            onClick={() =>
-              showStage2Notice(
-                "真实相机拍照将在阶段 2 接通。现在可以先点右上角「预览点亮效果」，再点任意花卡体验标本手账详情页！"
-              )
-            }
-            className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-moss px-6 text-sm font-medium text-sheet transition-colors hover:bg-moss-hover active:scale-[0.99]"
+            disabled={processingPhoto}
+            onClick={() => triggerPhotoPicker("camera", null)}
+            className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-moss px-6 text-sm font-medium text-sheet transition-colors hover:bg-moss-hover active:scale-[0.99] disabled:opacity-60"
           >
             <Camera className="h-4 w-4" strokeWidth={1.7} />
             <span>拍一朵花</span>
@@ -521,13 +754,10 @@ export function HerbariumWall() {
 
           <button
             type="button"
-            onClick={() =>
-              showStage2Notice(
-                "相册选图与本地压缩将在阶段 2 接通，届时选好花照就能直接预览并存进本地图鉴。"
-              )
-            }
+            disabled={processingPhoto}
+            onClick={() => triggerPhotoPicker("album", null)}
             aria-label="从相册选图"
-            className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-paper px-4 text-xs font-medium text-ink transition-colors hover:bg-mount active:scale-[0.99]"
+            className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-paper px-4 text-xs font-medium text-ink transition-colors hover:bg-mount active:scale-[0.99] disabled:opacity-60"
           >
             <ImagePlus className="h-4 w-4" strokeWidth={1.6} />
             <span>选照片</span>
@@ -540,14 +770,33 @@ export function HerbariumWall() {
         <SpecimenDetailModal
           species={selectedSpecies}
           entry={activeCollection[selectedSpecies.id]}
+          placeSuggestions={placeSuggestions}
           onClose={() => setSelectedSpeciesId(null)}
           onSetCover={handleSetCover}
-          onRequestCapture={(flowerName) => {
+          onUpdateSighting={isDemoActive ? undefined : handleUpdateSighting}
+          onDeleteSighting={isDemoActive ? undefined : handleDeleteSighting}
+          onRequestCapture={(speciesId) => {
             setSelectedSpeciesId(null);
-            showStage2Notice(
-              `阶段 2 接通拍照后，拍下${flowerName}就能立刻用你的照片点亮这一格！`
-            );
+            triggerPhotoPicker("album", speciesId);
           }}
+        />
+      )}
+
+      {/* 拍照 / 选图后的本地收录确认弹窗 */}
+      {pendingDraft && (
+        <CaptureRecordModal
+          draftPhoto={pendingDraft.photo}
+          initialDate={pendingDraft.initialDate}
+          initialCoords={pendingDraft.initialCoords}
+          autoTryGps={pendingDraft.autoTryGps}
+          preselectedSpeciesId={pendingDraft.preselectedSpeciesId}
+          allSpecies={allSpecies}
+          collection={realCollection}
+          onReplacePhoto={() =>
+            triggerPhotoPicker("album", pendingDraft.preselectedSpeciesId)
+          }
+          onClose={() => setPendingDraft(null)}
+          onSave={handleSaveSighting}
         />
       )}
     </div>
