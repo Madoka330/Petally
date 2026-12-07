@@ -93,6 +93,96 @@ function parseImageDataUrl(dataUrl: string): {
   };
 }
 
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  maxRetries = 1
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      clearTimeout(timer);
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+      // 仅在网络层偶发抖动且还有重试次数时短等后重试一次
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    }
+  }
+  throw lastError;
+}
+
+function formatNetworkCause(err: unknown): string {
+  if (!IS_DEV || !(err instanceof Error)) return "";
+  const cause = (err as Error & { cause?: { code?: string; message?: string } })
+    .cause;
+  const code = cause?.code || (err.name === "AbortError" ? "TIMEOUT" : "");
+  return code ? `（诊断码：${code}）` : "";
+}
+
+async function listAvailableGeminiModels(apiKey: string): Promise<
+  Array<{ id: string; displayName: string; description: string }>
+> {
+  const res = await fetchWithRetry(
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+    {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+    },
+    12_000,
+    1
+  );
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => null)) as {
+    models?: Array<{
+      name?: string;
+      displayName?: string;
+      description?: string;
+      supportedGenerationMethods?: string[];
+    }>;
+  } | null;
+
+  const rawModels = data?.models ?? [];
+  return rawModels
+    .filter((m) => {
+      const id = (m.name || "").replace(/^models\//, "");
+      const methods = m.supportedGenerationMethods ?? [];
+      if (!methods.includes("generateContent")) return false;
+      if (!id.startsWith("gemini-")) return false;
+      // 过滤掉纯语音/纯生图/纯嵌入/转写等不适合识花 JSON 的特化模型
+      if (
+        /(embedding|tts|image|nano-banana|transcribe|live|native-audio|computer-use|robotics|customtools)/i.test(
+          id
+        )
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((m) => ({
+      id: (m.name || "").replace(/^models\//, ""),
+      displayName: m.displayName || (m.name || "").replace(/^models\//, ""),
+      description: (m.description || "").slice(0, 72),
+    }))
+    .sort((a, b) => {
+      // 把推荐的 Flash / Flash-Lite 模型排前面，方便挑性价比款
+      const score = (id: string) => {
+        if (/flash-lite/i.test(id)) return 0;
+        if (/flash/i.test(id)) return 1;
+        if (/hydrogen|pro/i.test(id)) return 2;
+        return 3;
+      };
+      return score(a.id) - score(b.id) || b.id.localeCompare(a.id);
+    });
+}
+
 async function callGeminiOnce(params: {
   apiKey: string;
   model: string;
@@ -102,42 +192,44 @@ async function callGeminiOnce(params: {
   userPrompt: string;
 }): Promise<{ ok: true; text: string } | { ok: false; status: number; message: string }> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:generateContent`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        // 通过请求头传递密钥，避免密钥出现在 URL 日志里
-        "x-goog-api-key": params.apiKey,
-      },
-      body: JSON.stringify({
-        system_instruction: {
-          parts: [{ text: params.systemPrompt }],
+    const res = await fetchWithRetry(
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // 通过请求头传递密钥，避免密钥出现在 URL 日志里
+          "x-goog-api-key": params.apiKey,
         },
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: params.userPrompt },
-              {
-                inline_data: {
-                  mime_type: params.mimeType,
-                  data: params.base64Data,
-                },
-              },
-            ],
+        body: JSON.stringify({
+          system_instruction: {
+            parts: [{ text: params.systemPrompt }],
           },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-        },
-      }),
-      signal: controller.signal,
-    });
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: params.userPrompt },
+                {
+                  inline_data: {
+                    mime_type: params.mimeType,
+                    data: params.base64Data,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+          },
+        }),
+      },
+      REQUEST_TIMEOUT_MS,
+      1
+    );
 
     const data = (await res.json().catch(() => null)) as {
       candidates?: Array<{
@@ -169,22 +261,19 @@ async function callGeminiOnce(params: {
 
     return { ok: true, text };
   } catch (err) {
+    const diag = formatNetworkCause(err);
     if (err instanceof Error && err.name === "AbortError") {
       return {
         ok: false,
         status: 504,
-        message:
-          "连接 Gemini 超时。如果你在国内本地运行，请确认终端网络代理已开启，或稍后在 .env.local 切换到智谱 / 阿里云百炼。",
+        message: `连接 Gemini 超时${diag}。本地网络或代理偶发慢时点「重试」通常就会恢复，也可以试试换更轻快的 Flash-Lite 模型。`,
       };
     }
     return {
       ok: false,
       status: 502,
-      message:
-        "暂时无法连接到 Gemini 服务器。如果你在国内本地运行，可能需要检查本地代理设置，或先切回手动选花。",
+      message: `暂时无法连接到 Gemini 服务器${diag}。多半是代理节点短暂抖动（已自动重试过一次），点「重试」或切换稳定节点再试试。`,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -263,13 +352,34 @@ async function callOpenAiCompatible(params: {
   }
 }
 
-/** 仅返回是否已配置和当前所选模型名，绝不暴露任何密钥内容 */
-export async function GET() {
+/** 仅返回是否已配置和当前所选模型名；开发模式下传 ?listModels=1 可实时拉取当前 Gemini Key 可用的模型清单（绝不暴露密钥） */
+export async function GET(req: NextRequest) {
   const cfg = getActiveConfig();
+  const wantModels =
+    IS_DEV &&
+    req.nextUrl.searchParams.get("listModels") === "1" &&
+    cfg.provider === "gemini" &&
+    cfg.configured;
+
+  let availableModels: Array<{
+    id: string;
+    displayName: string;
+    description: string;
+  }> = [];
+
+  if (wantModels) {
+    try {
+      availableModels = await listAvailableGeminiModels(cfg.apiKey);
+    } catch {
+      availableModels = [];
+    }
+  }
+
   return NextResponse.json({
     configured: cfg.configured,
     provider: cfg.provider,
     model: cfg.model,
+    availableModels,
   });
 }
 
@@ -280,6 +390,7 @@ export async function POST(req: NextRequest) {
     imageDataUrl?: string;
     context?: IdentifyContextHint;
     mockMode?: DevMockAiMode;
+    modelOverride?: string;
   };
 
   try {
@@ -379,7 +490,17 @@ export async function POST(req: NextRequest) {
   const systemPrompt = buildIdentifySystemPrompt();
   const userPrompt = buildIdentifyUserPrompt(body.context);
 
-  let usedModel = cfg.model;
+  // 仅本地开发实验台允许临时覆写模型 ID，方便免重启对比不同模型效果
+  const safeModelOverride =
+    IS_DEV &&
+    typeof body.modelOverride === "string" &&
+    /^[a-zA-Z0-9._-]{2,80}$/.test(body.modelOverride.trim())
+      ? body.modelOverride.trim()
+      : null;
+
+  const effectiveModel = safeModelOverride ?? cfg.model;
+
+  let usedModel = effectiveModel;
   let upstreamText = "";
 
   if (cfg.provider === "gemini") {
@@ -391,10 +512,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 若默认模型 ID 在当前账号区域返回 404，自动按备选 Flash 列表尝试一次，降低上手摩擦
-    const candidateModels = Array.from(
-      new Set([cfg.model, ...GEMINI_FALLBACK_MODELS])
-    );
+    // 若用户显式选了某个模型则严格按它调；仅在默认配置返回 404 时才按备选 Flash 列表兜底
+    const candidateModels = safeModelOverride
+      ? [safeModelOverride]
+      : Array.from(new Set([effectiveModel, ...GEMINI_FALLBACK_MODELS]));
 
     let lastErrorStatus = 502;
     let lastErrorMessage = "识花请求未能成功返回。";

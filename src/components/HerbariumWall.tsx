@@ -96,6 +96,7 @@ export function HerbariumWall() {
   const [realCurrentMonth, setRealCurrentMonth] = useState<number>(4);
   const [overrideMonth, setOverrideMonth] = useState<number | null>(null);
   const [devMockAiMode, setDevMockAiMode] = useState<DevMockAiMode>("off");
+  const [devModelOverride, setDevModelOverride] = useState<string | null>(null);
 
   // 真实本地数据库状态（IndexedDB）
   const [dbLoaded, setDbLoaded] = useState(false);
@@ -993,6 +994,8 @@ export function HerbariumWall() {
           inMapView={viewMode === "map"}
           devMockAiMode={devMockAiMode}
           onSelectMockAiMode={setDevMockAiMode}
+          devModelOverride={devModelOverride}
+          onSelectModelOverride={setDevModelOverride}
           onSelectMonth={(month) => setOverrideMonth(month)}
           onFeedTestFile={(file) => processPhotoFile(file, false, null)}
           onDbChanged={async (notice) => {
@@ -1030,6 +1033,7 @@ export function HerbariumWall() {
           preselectedSpeciesId={pendingDraft.preselectedSpeciesId}
           activeMonth={activeMonth}
           devMockAiMode={IS_DEV ? devMockAiMode : "off"}
+          devModelOverride={IS_DEV ? devModelOverride : null}
           allSpecies={allSpecies}
           collection={realCollection}
           onReplacePhoto={() =>

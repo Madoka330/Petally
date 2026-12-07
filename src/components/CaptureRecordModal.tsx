@@ -39,6 +39,7 @@ interface CaptureRecordModalProps {
   preselectedSpeciesId?: string | null;
   activeMonth: number;
   devMockAiMode?: DevMockAiMode;
+  devModelOverride?: string | null;
   allSpecies: FlowerSpecies[];
   collection: Record<string, CollectedEntry>;
   onReplacePhoto: () => void;
@@ -72,6 +73,7 @@ async function requestIdentifyApi(params: {
   city?: string;
   activeMonth: number;
   devMockAiMode: DevMockAiMode;
+  devModelOverride?: string | null;
   signal?: AbortSignal;
 }): Promise<IdentifyApiOutcome> {
   try {
@@ -87,6 +89,7 @@ async function requestIdentifyApi(params: {
         },
         mockMode:
           params.devMockAiMode !== "off" ? params.devMockAiMode : undefined,
+        modelOverride: params.devModelOverride || undefined,
       }),
       signal: params.signal,
     });
@@ -129,6 +132,7 @@ export function CaptureRecordModal({
   preselectedSpeciesId = null,
   activeMonth,
   devMockAiMode = "off",
+  devModelOverride = null,
   allSpecies,
   collection,
   onReplacePhoto,
@@ -299,6 +303,7 @@ export function CaptureRecordModal({
         city: cityRef.current || undefined,
         activeMonth,
         devMockAiMode,
+        devModelOverride,
       }).then((outcome) => {
         if (outcome.ok === "aborted") return;
         if (outcome.ok) {
@@ -310,7 +315,13 @@ export function CaptureRecordModal({
         setIdentifying(false);
       });
     },
-    [activeMonth, applyAiOutcome, devMockAiMode, draftPhoto.photoUrl]
+    [
+      activeMonth,
+      applyAiOutcome,
+      devMockAiMode,
+      devModelOverride,
+      draftPhoto.photoUrl,
+    ]
   );
 
   // 打开新照片时自动触发一次 AI 识花（带 80ms 轻量防抖，避免 React StrictMode 开发模式重复消耗一次 API 额度）
@@ -324,6 +335,7 @@ export function CaptureRecordModal({
         city: cityRef.current || undefined,
         activeMonth,
         devMockAiMode,
+        devModelOverride,
         signal: controller.signal,
       }).then((outcome) => {
         if (outcome.ok === "aborted") return;
@@ -345,6 +357,7 @@ export function CaptureRecordModal({
     activeMonth,
     applyAiOutcome,
     devMockAiMode,
+    devModelOverride,
     draftPhoto.photoUrl,
     preselectedSpeciesId,
   ]);

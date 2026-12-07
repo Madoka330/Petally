@@ -42,6 +42,8 @@ interface DevSandboxDrawerProps {
   inMapView?: boolean;
   devMockAiMode: DevMockAiMode;
   onSelectMockAiMode: (mode: DevMockAiMode) => void;
+  devModelOverride: string | null;
+  onSelectModelOverride: (model: string | null) => void;
   onSelectMonth: (month: number | null) => void;
   onFeedTestFile: (file: File) => Promise<void>;
   onDbChanged: (notice: string) => Promise<void>;
@@ -156,6 +158,8 @@ export function DevSandboxDrawer({
   inMapView = false,
   devMockAiMode,
   onSelectMockAiMode,
+  devModelOverride,
+  onSelectModelOverride,
   onSelectMonth,
   onFeedTestFile,
   onDbChanged,
@@ -168,6 +172,11 @@ export function DevSandboxDrawer({
     configured: boolean;
     provider: string;
     model: string;
+    availableModels?: Array<{
+      id: string;
+      displayName: string;
+      description: string;
+    }>;
   } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -177,7 +186,7 @@ export function DevSandboxDrawer({
     try {
       const [photosRes, apiRes] = await Promise.all([
         fetch("/api/dev/test-photos", { cache: "no-store" }),
-        fetch("/api/identify", { cache: "no-store" }),
+        fetch("/api/identify?listModels=1", { cache: "no-store" }),
       ]);
       if (photosRes.ok) {
         const data = (await photosRes.json()) as {
@@ -192,6 +201,11 @@ export function DevSandboxDrawer({
           configured: boolean;
           provider: string;
           model: string;
+          availableModels?: Array<{
+            id: string;
+            displayName: string;
+            description: string;
+          }>;
         };
         setApiStatus(statusData);
       }
@@ -551,12 +565,44 @@ export function DevSandboxDrawer({
 
                 {apiStatus && (
                   <p className="mt-1 text-[11px] text-ink-muted">
-                    当前后端：{apiStatus.provider} ·{" "}
+                    当前使用：{apiStatus.provider} ·{" "}
                     <code className="rounded bg-paper px-1 py-0.5 font-mono text-[10px] text-ink">
-                      {apiStatus.model}
+                      {devModelOverride || apiStatus.model}
                     </code>
                   </p>
                 )}
+
+                {/* 实时拉取当前 Gemini Key 支持的模型清单，一键免重启切换 */}
+                {apiStatus?.configured &&
+                  apiStatus.provider === "gemini" &&
+                  apiStatus.availableModels &&
+                  apiStatus.availableModels.length > 0 && (
+                    <div className="mt-2.5">
+                      <label
+                        htmlFor="dev-gemini-model-select"
+                        className="block text-[11px] text-ink-muted"
+                      >
+                        当前 Key 实时可用模型（点选即切，无需重启）：
+                      </label>
+                      <select
+                        id="dev-gemini-model-select"
+                        value={devModelOverride ?? ""}
+                        onChange={(e) =>
+                          onSelectModelOverride(e.target.value || null)
+                        }
+                        className="mt-1 h-8 w-full cursor-pointer rounded-lg border border-line-strong bg-paper px-2.5 text-[11px] text-ink focus:border-moss focus:bg-sheet focus:outline-none"
+                      >
+                        <option value="">
+                          跟随 .env.local 默认（{apiStatus.model}）
+                        </option>
+                        {apiStatus.availableModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.id} — {m.displayName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                 <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
                   选「真实 API」走 `.env.local` 里的模型；选下方模拟项可零费用测完 4 种界面分支。
