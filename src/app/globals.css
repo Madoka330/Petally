@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f6f7f2;
+  --sheet: #fcfdf9;
+  --mount: #eef2ea;
+  --line: #dce2d6;
+  --line-strong: #c2cdbb;
+  --ink: #1a2b22;
+  --ink-muted: #4f5e54;
+  --moss: #2e5a44;
+  --moss-hover: #234735;
+  --ochre: #8f651a;
+  --clay: #a84436;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-mount: var(--mount);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-moss: var(--moss);
+  --color-moss-hover: var(--moss-hover);
+  --color-ochre: var(--ochre);
+  --color-clay: var(--clay);
+  --font-sans: var(--font-noto-sans), "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: var(--font-noto-serif), "Songti SC", "STSong", Georgia, serif;
+  --font-latin: var(--font-cormorant), Georgia, "Times New Roman", serif;
+}
+
+html {
+  background-color: var(--paper);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  min-height: 100dvh;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  caret-color: var(--moss);
+}
+
+::selection {
+  background-color: #d6e4da;
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--moss);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--paper);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes sheetReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-reveal {
+  animation: sheetReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-reveal {
+    animation: none;
+  }
+}
