@@ -254,7 +254,7 @@ export async function deleteSightingFromDb(
   }
 }
 
-/** 为阶段 3 预留：当 AI 认出 24 种预置清单外的新花时，自动新开一页写入本地 */
+/** 为阶段 3 预留：当 AI 认出精选清单外的新花时，自动新开一页写入本地 */
 export async function saveCustomSpeciesToDb(
   species: FlowerSpecies
 ): Promise<void> {
@@ -262,6 +262,24 @@ export async function saveCustomSpeciesToDb(
   try {
     const tx = db.transaction([STORE_CUSTOM_SPECIES], "readwrite");
     tx.objectStore(STORE_CUSTOM_SPECIES).put(species);
+    await waitForTransaction(tx);
+  } finally {
+    db.close();
+  }
+}
+
+/** 开发者实验台专用：一键清空本地 IndexedDB 全部标本与自定义新发现 */
+export async function clearHerbariumDb(): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+  const db = await openDatabase();
+  try {
+    const tx = db.transaction(
+      [STORE_SIGHTINGS, STORE_SPECIES_META, STORE_CUSTOM_SPECIES],
+      "readwrite"
+    );
+    tx.objectStore(STORE_SIGHTINGS).clear();
+    tx.objectStore(STORE_SPECIES_META).clear();
+    tx.objectStore(STORE_CUSTOM_SPECIES).clear();
     await waitForTransaction(tx);
   } finally {
     db.close();

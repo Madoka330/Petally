@@ -372,7 +372,7 @@ export function CaptureRecordModal({
 
               {filteredSpecies.length === 0 && (
                 <p className="col-span-full py-4 text-center text-xs text-ink-muted">
-                  预置 24 种里没找到“{speciesQuery}”，阶段 3 接通 AI 后会自动为你新开一页。
+                  精选 48 种里没找到“{speciesQuery}”，阶段 3 接通 AI 后会自动为你新开一页 EX 新发现。
                 </p>
               )}
             </div>

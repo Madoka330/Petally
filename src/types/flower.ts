@@ -4,9 +4,9 @@ export type ColorKey = "white" | "pink" | "red" | "yellow" | "blue-purple";
 
 export type GroupByMode = "season" | "family" | "color";
 
-export type CollectionFilter = "all" | "collected" | "uncollected";
+export type CollectionFilter = "all" | "in-season" | "collected" | "uncollected";
 
-/** 图鉴中的一种“主花种”（既包含预置 24 种，也兼容后续新发现的清单外花卉） */
+/** 图鉴中的一种“主花种”（既包含预置 48 种四季精选，也兼容拍到的图鉴外新发现 EX） */
 export interface FlowerSpecies {
   id: string;
   catalogNo: string;
@@ -16,6 +16,8 @@ export interface FlowerSpecies {
   genus: string;
   season: SeasonKey;
   bloomPeriod: string;
+  /** 主要开花月份（1~12），驱动「当季可寻」筛选 */
+  bloomMonths?: number[];
   colorGroup: ColorKey;
   /** 植物颜料点缀色（柔和克制，仅作色系提示与示例纸面微调） */
   colorSwatch: string;

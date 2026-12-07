@@ -13,6 +13,10 @@ build/
 .env.local
 .env.*.local
 
+# Local test photos (NEVER upload personal phone photos / GPS to GitHub!)
+test-photos/*
+!test-photos/README.md
+
 # Logs & debug
 npm-debug.log*
 yarn-debug.log*

@@ -42,6 +42,7 @@ import type {
   SeasonKey,
 } from "@/types/flower";
 import { CaptureRecordModal } from "./CaptureRecordModal";
+import { DevSandboxDrawer } from "./DevSandboxDrawer";
 import {
   SpecimenDetailModal,
   type SightingEditPatch,
@@ -54,6 +55,7 @@ interface FlowerGroup {
   swatch?: string;
   items: FlowerSpecies[];
   collectedCount: number;
+  isExtraGroup?: boolean;
 }
 
 interface PendingDraft {
@@ -73,13 +75,18 @@ const GROUP_TABS: { id: GroupByMode; label: string; icon: typeof Calendar }[] =
 
 const FILTER_TABS: { id: CollectionFilter; label: string }[] = [
   { id: "all", label: "全部" },
+  { id: "in-season", label: "当季可寻" },
   { id: "collected", label: "已点亮" },
   { id: "uncollected", label: "未点亮" },
 ];
 
+const IS_DEV = process.env.NODE_ENV === "development";
+
 export function HerbariumWall() {
   const [groupBy, setGroupBy] = useState<GroupByMode>("season");
   const [filter, setFilter] = useState<CollectionFilter>("all");
+  const [realCurrentMonth, setRealCurrentMonth] = useState<number>(4);
+  const [overrideMonth, setOverrideMonth] = useState<number | null>(null);
 
   // 真实本地数据库状态（IndexedDB）
   const [dbLoaded, setDbLoaded] = useState(false);
@@ -106,17 +113,20 @@ export function HerbariumWall() {
   const nextCaptureSpeciesIdRef = useRef<string | null>(null);
   const nextCaptureFromCameraRef = useRef<boolean>(false);
 
-  // 启动时从浏览器 IndexedDB 恢复已收集的花卉与照片
+  const activeMonth = overrideMonth ?? realCurrentMonth;
+
   useEffect(() => {
     let cancelled = false;
     loadHerbariumSnapshot()
       .then((snapshot) => {
         if (cancelled) return;
+        setRealCurrentMonth(new Date().getMonth() + 1);
         setRealCollection(snapshot.collection);
         setCustomSpecies(snapshot.customSpecies);
       })
       .catch(() => {
         if (!cancelled) {
+          setRealCurrentMonth(new Date().getMonth() + 1);
           setStatusNotice("读取本地标本库时遇到一点小问题，刷新页面试试。");
         }
       })
@@ -129,7 +139,6 @@ export function HerbariumWall() {
     };
   }, []);
 
-  // 温和提示条 5 秒自动收起
   useEffect(() => {
     if (!statusNotice) return;
     const timer = setTimeout(() => setStatusNotice(null), 5000);
@@ -163,36 +172,96 @@ export function HerbariumWall() {
     [realCollection]
   );
 
-  const totalCount = allSpecies.length;
-  const collectedCount = Object.keys(activeCollection).length;
+  // 双轨进度：固定分母的精选 48 花 + 不设上限的图鉴外新发现 EX
+  const presetTotalCount = PRESET_FLOWERS.length;
+  const presetCollectedCount = useMemo(
+    () =>
+      PRESET_FLOWERS.filter((f) =>
+        Boolean(activeCollection[f.id]?.sightings.length)
+      ).length,
+    [activeCollection]
+  );
+  const extraCollectedSpecies = useMemo(
+    () =>
+      isDemoActive
+        ? []
+        : customSpecies.filter((f) =>
+            Boolean(activeCollection[f.id]?.sightings.length)
+          ),
+    [activeCollection, customSpecies, isDemoActive]
+  );
+  const extraCollectedCount = extraCollectedSpecies.length;
+
   const progressPercent =
-    totalCount > 0 ? Math.round((collectedCount / totalCount) * 100) : 0;
+    presetTotalCount > 0
+      ? Math.round((presetCollectedCount / presetTotalCount) * 100)
+      : 0;
+
+  const inSeasonSummary = useMemo(() => {
+    const blooming = allSpecies.filter((f) =>
+      f.bloomMonths?.includes(activeMonth)
+    );
+    const unlit = blooming.filter(
+      (f) => !activeCollection[f.id]?.sightings.length
+    );
+    return { total: blooming.length, unlit: unlit.length };
+  }, [activeCollection, activeMonth, allSpecies]);
 
   const groupedFlowers = useMemo<FlowerGroup[]>(() => {
-    const filtered = allSpecies.filter((flower) => {
-      const isLit = Boolean(activeCollection[flower.id]);
+    const visibleSpecies = isDemoActive
+      ? PRESET_FLOWERS
+      : [
+          ...PRESET_FLOWERS,
+          ...customSpecies.filter((f) =>
+            Boolean(activeCollection[f.id]?.sightings.length)
+          ),
+        ];
+
+    const filtered = visibleSpecies.filter((flower) => {
+      const isLit = Boolean(activeCollection[flower.id]?.sightings.length);
       if (filter === "collected") return isLit;
       if (filter === "uncollected") return !isLit;
+      if (filter === "in-season") {
+        return Boolean(flower.bloomMonths?.includes(activeMonth));
+      }
       return true;
     });
 
     if (groupBy === "season") {
+      const groups: FlowerGroup[] = [];
+
+      // 图鉴外新发现 EX 在按花期视图下置顶展示，一眼看到解锁的隐藏款
+      const extraItems = filtered.filter((f) => !f.isPreset);
+      if (extraItems.length > 0) {
+        groups.push({
+          key: "extra-discoveries",
+          title: "图鉴外新发现",
+          subtitle: "精选 48 花之外的偶遇",
+          items: extraItems,
+          collectedCount: extraItems.filter((f) =>
+            Boolean(activeCollection[f.id]?.sightings.length)
+          ).length,
+          isExtraGroup: true,
+        });
+      }
+
+      const presetFiltered = filtered.filter((f) => f.isPreset);
       const seasons: SeasonKey[] = ["spring", "summer", "autumn", "winter"];
-      return seasons
-        .map((season) => {
-          const items = filtered.filter((f) => f.season === season);
-          const lit = items.filter((f) =>
-            Boolean(activeCollection[f.id])
-          ).length;
-          return {
-            key: season,
-            title: `${SEASON_META[season].label}季`,
-            subtitle: SEASON_META[season].months,
-            items,
-            collectedCount: lit,
-          };
-        })
-        .filter((g) => g.items.length > 0);
+      for (const season of seasons) {
+        const items = presetFiltered.filter((f) => f.season === season);
+        if (items.length === 0) continue;
+        const lit = items.filter((f) =>
+          Boolean(activeCollection[f.id]?.sightings.length)
+        ).length;
+        groups.push({
+          key: season,
+          title: `${SEASON_META[season].label}季`,
+          subtitle: SEASON_META[season].months,
+          items,
+          collectedCount: lit,
+        });
+      }
+      return groups;
     }
 
     if (groupBy === "color") {
@@ -207,7 +276,7 @@ export function HerbariumWall() {
         .map((color) => {
           const items = filtered.filter((f) => f.colorGroup === color);
           const lit = items.filter((f) =>
-            Boolean(activeCollection[f.id])
+            Boolean(activeCollection[f.id]?.sightings.length)
           ).length;
           return {
             key: color,
@@ -236,10 +305,18 @@ export function HerbariumWall() {
         key: family,
         title: family,
         items,
-        collectedCount: items.filter((f) => Boolean(activeCollection[f.id]))
-          .length,
+        collectedCount: items.filter((f) =>
+          Boolean(activeCollection[f.id]?.sightings.length)
+        ).length,
       }));
-  }, [activeCollection, allSpecies, filter, groupBy]);
+  }, [
+    activeCollection,
+    activeMonth,
+    customSpecies,
+    filter,
+    groupBy,
+    isDemoActive,
+  ]);
 
   const selectedSpecies = selectedSpeciesId
     ? allSpecies.find((f) => f.id === selectedSpeciesId) ?? null
@@ -259,10 +336,11 @@ export function HerbariumWall() {
     }
   }
 
-  async function handleFileSelected(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  async function processPhotoFile(
+    file: File,
+    fromCamera: boolean,
+    preselectedSpeciesId: string | null
+  ) {
     if (!file.type.startsWith("image/")) {
       setStatusNotice("请选择常见图片格式（JPG、PNG、WebP 等）。");
       return;
@@ -281,8 +359,8 @@ export function HerbariumWall() {
         photo: compressed,
         initialDate: exifMeta.capturedAt || formatTodaySpecimenDate(),
         initialCoords: exifMeta.coordinates,
-        autoTryGps: nextCaptureFromCameraRef.current && !exifMeta.coordinates,
-        preselectedSpeciesId: nextCaptureSpeciesIdRef.current,
+        autoTryGps: fromCamera && !exifMeta.coordinates,
+        preselectedSpeciesId,
       });
     } catch (err) {
       setStatusNotice(
@@ -291,6 +369,16 @@ export function HerbariumWall() {
     } finally {
       setProcessingPhoto(false);
     }
+  }
+
+  async function handleFileSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processPhotoFile(
+      file,
+      nextCaptureFromCameraRef.current,
+      nextCaptureSpeciesIdRef.current
+    );
   }
 
   async function refreshFromDb() {
@@ -423,9 +511,9 @@ export function HerbariumWall() {
         )}
       </header>
 
-      {/* 主体：进度条 + 分类筛选 + 图鉴网格 */}
+      {/* 主体：双轨进度条 + 分类筛选 + 图鉴网格 */}
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-32 sm:px-8">
-        {/* 标题与收集进度 */}
+        {/* 标题与双轨收集进度 */}
         <section className="pt-1 pb-5 sm:pb-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -433,26 +521,38 @@ export function HerbariumWall() {
                 四季花卉标本册
               </h1>
               <p className="mt-1.5 text-xs text-ink-muted sm:text-sm">
-                拍下身边遇见的每一朵花，记下地点与一句话，逐格点亮你的本地植物手账。
+                收录 48 种四季常见花作为精选主册；偶遇清单外的花，会自动新开隐藏发现页。
               </p>
             </div>
 
-            <div className="flex items-baseline gap-2">
-              <span className="text-xs text-ink-muted">
-                {isDemoActive ? "预览进度" : dbLoaded ? "已点亮" : "读取中"}
-              </span>
-              <span className="font-serif text-xl font-semibold text-ink tabular-nums">
-                {collectedCount}
-                <span className="text-sm font-normal text-ink-muted">
-                  {" "}
-                  / {totalCount}
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xs text-ink-muted">
+                  {isDemoActive
+                    ? "预览进度"
+                    : dbLoaded
+                      ? "精选图鉴"
+                      : "读取中"}
                 </span>
-              </span>
+                <span className="font-serif text-xl font-semibold text-ink tabular-nums">
+                  {presetCollectedCount}
+                  <span className="text-sm font-normal text-ink-muted">
+                    {" "}
+                    / {presetTotalCount}
+                  </span>
+                </span>
+              </div>
+
+              {extraCollectedCount > 0 && (
+                <span className="inline-flex items-center rounded-full border border-ochre/35 bg-ochre/10 px-2.5 py-0.5 text-xs font-medium text-ochre tabular-nums">
+                  新发现 +{extraCollectedCount}
+                </span>
+              )}
             </div>
           </div>
 
           <div
-            aria-label={`图鉴收集进度 ${collectedCount} / ${totalCount}`}
+            aria-label={`精选图鉴收集进度 ${presetCollectedCount} / ${presetTotalCount}`}
             className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-line"
           >
             <div
@@ -465,7 +565,7 @@ export function HerbariumWall() {
         {/* 多维度分类切换与收集状态筛选 */}
         <section
           aria-label="图鉴分类与筛选"
-          className="mb-7 flex flex-col gap-2.5 border-y border-line py-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mb-6 flex flex-col gap-2.5 border-y border-line py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="inline-flex w-full rounded-xl border border-line bg-sheet p-1 sm:w-auto">
             {GROUP_TABS.map((tab) => {
@@ -489,7 +589,7 @@ export function HerbariumWall() {
             })}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {FILTER_TABS.map((tab) => {
               const active = filter === tab.id;
               return (
@@ -497,27 +597,53 @@ export function HerbariumWall() {
                   key={tab.id}
                   type="button"
                   onClick={() => setFilter(tab.id)}
-                  className={`min-h-9 cursor-pointer rounded-lg px-3 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
                     active
                       ? "border border-line-strong bg-sheet text-ink"
                       : "text-ink-muted hover:bg-mount/60 hover:text-ink"
                   }`}
                 >
-                  {tab.label}
+                  {tab.id === "in-season" && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-ochre" />
+                  )}
+                  <span>{tab.label}</span>
                 </button>
               );
             })}
           </div>
         </section>
 
+        {/* 当季可寻提示条 */}
+        {filter === "in-season" && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sheet px-4 py-2.5 text-xs text-ink-muted">
+            <span className="tabular-nums">
+              当前为 <strong className="font-medium text-ink">{activeMonth} 月</strong>
+              ，共 {inSeasonSummary.total} 种花卉正值花期（其中{" "}
+              <strong className="font-medium text-moss">
+                {inSeasonSummary.unlit}
+              </strong>{" "}
+              种待点亮）。
+            </span>
+            {overrideMonth !== null && (
+              <button
+                type="button"
+                onClick={() => setOverrideMonth(null)}
+                className="cursor-pointer font-medium text-ochre hover:underline"
+              >
+                时间机器预览中 · 恢复真实月份
+              </button>
+            )}
+          </div>
+        )}
+
         {/* 图鉴分组网格 */}
         {groupedFlowers.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-line-strong bg-sheet/60 px-6 py-14 text-center">
             <p className="font-serif text-lg text-ink">
-              这一筛选下还没有已点亮的标本
+              这一筛选下还没有符合条件的标本
             </p>
             <p className="mt-2 text-xs leading-relaxed text-ink-muted">
-              点下方「拍一朵花」或「选照片」即可点亮你的第一格真实标本，也可以先切换“全部”逛逛 24 种四季花卉。
+              点下方「拍一朵花」或「选照片」即可点亮你的第一格真实标本，也可以先切回“全部”逛逛 48 种四季常见花。
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2.5">
               <button
@@ -559,7 +685,9 @@ export function HerbariumWall() {
                     )}
                   </div>
                   <span className="text-xs text-ink-muted tabular-nums">
-                    {group.collectedCount} / {group.items.length}
+                    {group.isExtraGroup
+                      ? `已收录 ${group.items.length} 种`
+                      : `${group.collectedCount} / ${group.items.length}`}
                   </span>
                 </div>
 
@@ -567,6 +695,9 @@ export function HerbariumWall() {
                   {group.items.map((flower) => {
                     const entry = activeCollection[flower.id];
                     const isLit = Boolean(entry && entry.sightings.length > 0);
+                    const isBloomingNow = Boolean(
+                      flower.bloomMonths?.includes(activeMonth)
+                    );
                     const coverSighting = isLit
                       ? entry.sightings.find(
                           (s) => s.id === entry.coverSightingId
@@ -582,7 +713,9 @@ export function HerbariumWall() {
                         onClick={() => setSelectedSpeciesId(flower.id)}
                         className={`group flex cursor-pointer flex-col rounded-xl p-2.5 text-left transition-colors duration-200 sm:p-3 ${
                           isLit
-                            ? "border border-line-strong bg-sheet hover:border-moss"
+                            ? flower.isPreset
+                              ? "border border-line-strong bg-sheet hover:border-moss"
+                              : "border border-ochre/45 bg-sheet hover:border-ochre"
                             : "border border-dashed border-line-strong/90 bg-mount/35 hover:border-ink-muted hover:bg-mount/60"
                         }`}
                       >
@@ -590,9 +723,11 @@ export function HerbariumWall() {
                         <div className="mb-2 flex items-center justify-between text-[11px] tabular-nums">
                           <span
                             className={
-                              isLit
-                                ? "font-medium text-moss"
-                                : "text-ink-muted/85"
+                              !flower.isPreset
+                                ? "font-medium text-ochre"
+                                : isLit
+                                  ? "font-medium text-moss"
+                                  : "text-ink-muted/85"
                             }
                           >
                             {flower.catalogNo}
@@ -600,21 +735,33 @@ export function HerbariumWall() {
 
                           {isLit ? (
                             <span className="inline-flex items-center gap-1 text-ochre">
+                              {!flower.isPreset && (
+                                <span className="text-[10px]">新发现</span>
+                              )}
                               {entry.sightings.length > 1 ? (
                                 <span>×{entry.sightings.length}</span>
                               ) : (
                                 <span
                                   aria-label="已点亮"
-                                  className="h-2 w-2 rounded-full bg-moss"
+                                  className={`h-2 w-2 rounded-full ${
+                                    flower.isPreset ? "bg-moss" : "bg-ochre"
+                                  }`}
                                 />
                               )}
                             </span>
                           ) : (
-                            <span
-                              title={COLOR_META[flower.colorGroup].label}
-                              className="h-2 w-2 rounded-full border border-ink/15 opacity-70"
-                              style={{ backgroundColor: flower.colorSwatch }}
-                            />
+                            <span className="inline-flex items-center gap-1.5">
+                              {isBloomingNow && (
+                                <span className="text-[10px] text-ochre">
+                                  当季
+                                </span>
+                              )}
+                              <span
+                                title={COLOR_META[flower.colorGroup].label}
+                                className="h-2 w-2 rounded-full border border-ink/15 opacity-70"
+                                style={{ backgroundColor: flower.colorSwatch }}
+                              />
+                            </span>
                           )}
                         </div>
 
@@ -764,6 +911,23 @@ export function HerbariumWall() {
           </button>
         </div>
       </div>
+
+      {/* 仅本地开发可见的 MC 创造模式实验台 */}
+      {IS_DEV && (
+        <DevSandboxDrawer
+          realCollection={realCollection}
+          customSpecies={customSpecies}
+          activeMonth={activeMonth}
+          isMonthOverridden={overrideMonth !== null}
+          onSelectMonth={(month) => setOverrideMonth(month)}
+          onFeedTestFile={(file) => processPhotoFile(file, false, null)}
+          onDbChanged={async (notice) => {
+            await refreshFromDb();
+            setPreviewDemo(false);
+            setStatusNotice(notice);
+          }}
+        />
+      )}
 
       {/* 点击任意花朵后弹出的植物标本手账详情 */}
       {selectedSpecies && (
