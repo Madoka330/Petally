@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
+  BookOpen,
   Calendar,
   Camera,
   Eye,
@@ -9,6 +10,7 @@ import {
   ImagePlus,
   Layers,
   Loader2,
+  Map as MapIcon,
   Palette,
 } from "lucide-react";
 import {
@@ -43,6 +45,7 @@ import type {
 } from "@/types/flower";
 import { CaptureRecordModal } from "./CaptureRecordModal";
 import { DevSandboxDrawer } from "./DevSandboxDrawer";
+import { FlowerMapView } from "./FlowerMapView";
 import {
   SpecimenDetailModal,
   type SightingEditPatch,
@@ -82,7 +85,10 @@ const FILTER_TABS: { id: CollectionFilter; label: string }[] = [
 
 const IS_DEV = process.env.NODE_ENV === "development";
 
+type ViewMode = "dex" | "map";
+
 export function HerbariumWall() {
+  const [viewMode, setViewMode] = useState<ViewMode>("dex");
   const [groupBy, setGroupBy] = useState<GroupByMode>("season");
   const [filter, setFilter] = useState<CollectionFilter>("all");
   const [realCurrentMonth, setRealCurrentMonth] = useState<number>(4);
@@ -470,12 +476,18 @@ export function HerbariumWall() {
       />
 
       {/* 顶部栏 */}
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-4 sm:px-8 sm:py-6">
+      <header
+        className={`mx-auto flex w-full max-w-5xl items-center justify-between px-4 sm:px-8 ${
+          viewMode === "map" ? "h-16 sm:h-20" : "py-4 sm:py-6"
+        }`}
+      >
         <div className="flex items-baseline gap-2.5">
           <span className="font-latin text-2xl font-semibold tracking-tight text-ink">
             Petally
           </span>
-          <span className="text-xs text-ink-muted">花卉标本图鉴</span>
+          <span className="text-xs text-ink-muted">
+            {viewMode === "map" ? "赏花足迹地图" : "花卉标本图鉴"}
+          </span>
         </div>
 
         {realCollectedSpeciesCount > 0 ? (
@@ -511,8 +523,19 @@ export function HerbariumWall() {
         )}
       </header>
 
-      {/* 主体：双轨进度条 + 分类筛选 + 图鉴网格 */}
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-32 sm:px-8">
+      {/* 主体：图鉴收集墙 或 赏花地图 */}
+      {viewMode === "map" ? (
+        <FlowerMapView
+          collection={activeCollection}
+          allSpecies={allSpecies}
+          isDemoActive={isDemoActive}
+          hasRealCollection={realCollectedSpeciesCount > 0}
+          onOpenSpecies={(speciesId) => setSelectedSpeciesId(speciesId)}
+          onTriggerCapture={(mode) => triggerPhotoPicker(mode, null)}
+          onEnableDemo={() => setPreviewDemo(true)}
+        />
+      ) : (
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-32 sm:px-8">
         {/* 标题与双轨收集进度 */}
         <section className="pt-1 pb-5 sm:pb-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -861,14 +884,15 @@ export function HerbariumWall() {
             ))}
           </div>
         )}
-      </main>
+        </main>
+      )}
 
-      {/* 底部常驻「拍一朵花」悬浮操作栏（大拇指顺手够得着） */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      {/* 底部极简三段式手账栏（图鉴 · 拍一朵花 · 地图），大拇指单手顺手够得着 */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-3 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
         {(processingPhoto || statusNotice) && (
           <div
             role="status"
-            className="pointer-events-auto mb-2.5 flex max-w-md items-center gap-2.5 rounded-xl border border-line-strong bg-sheet px-4 py-2.5 text-xs leading-relaxed text-ink"
+            className="pointer-events-auto mb-2.5 flex max-w-md items-center gap-2.5 rounded-xl border border-line-strong bg-sheet px-4 py-2.5 text-xs leading-relaxed text-ink shadow-sm"
           >
             {processingPhoto && (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-moss" />
@@ -888,28 +912,62 @@ export function HerbariumWall() {
           </div>
         )}
 
-        <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line-strong bg-sheet/95 p-1.5 backdrop-blur-sm">
+        <nav
+          aria-label="主导航"
+          className="pointer-events-auto flex items-center gap-1 rounded-full border border-line-strong bg-sheet/96 p-1.5 shadow-sm backdrop-blur-sm sm:gap-1.5"
+        >
           <button
             type="button"
-            disabled={processingPhoto}
-            onClick={() => triggerPhotoPicker("camera", null)}
-            className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-moss px-6 text-sm font-medium text-sheet transition-colors hover:bg-moss-hover active:scale-[0.99] disabled:opacity-60"
+            onClick={() => setViewMode("dex")}
+            aria-current={viewMode === "dex" ? "page" : undefined}
+            className={`inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors sm:px-4 ${
+              viewMode === "dex"
+                ? "bg-mount text-ink"
+                : "text-ink-muted hover:bg-mount/60 hover:text-ink"
+            }`}
           >
-            <Camera className="h-4 w-4" strokeWidth={1.7} />
-            <span>拍一朵花</span>
+            <BookOpen className="h-4 w-4" strokeWidth={1.6} />
+            <span>图鉴</span>
           </button>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={processingPhoto}
+              onClick={() => triggerPhotoPicker("camera", null)}
+              className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full bg-moss px-4 text-xs font-medium text-sheet transition-colors hover:bg-moss-hover active:scale-[0.99] disabled:opacity-60 sm:px-5 sm:text-sm"
+            >
+              <Camera className="h-4 w-4" strokeWidth={1.7} />
+              <span>拍一朵花</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={processingPhoto}
+              onClick={() => triggerPhotoPicker("album", null)}
+              aria-label="从相册选图"
+              title="从相册选图"
+              className="inline-flex h-11 w-10 cursor-pointer items-center justify-center rounded-full border border-line bg-paper text-ink transition-colors hover:bg-mount active:scale-[0.99] disabled:opacity-60 sm:w-auto sm:gap-1.5 sm:px-3.5"
+            >
+              <ImagePlus className="h-4 w-4" strokeWidth={1.6} />
+              <span className="hidden text-xs font-medium sm:inline">相册</span>
+            </button>
+          </div>
 
           <button
             type="button"
-            disabled={processingPhoto}
-            onClick={() => triggerPhotoPicker("album", null)}
-            aria-label="从相册选图"
-            className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-paper px-4 text-xs font-medium text-ink transition-colors hover:bg-mount active:scale-[0.99] disabled:opacity-60"
+            onClick={() => setViewMode("map")}
+            aria-current={viewMode === "map" ? "page" : undefined}
+            className={`inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors sm:px-4 ${
+              viewMode === "map"
+                ? "bg-mount text-ink"
+                : "text-ink-muted hover:bg-mount/60 hover:text-ink"
+            }`}
           >
-            <ImagePlus className="h-4 w-4" strokeWidth={1.6} />
-            <span>选照片</span>
+            <MapIcon className="h-4 w-4" strokeWidth={1.6} />
+            <span>地图</span>
           </button>
-        </div>
+        </nav>
       </div>
 
       {/* 仅本地开发可见的 MC 创造模式实验台 */}
@@ -919,6 +977,7 @@ export function HerbariumWall() {
           customSpecies={customSpecies}
           activeMonth={activeMonth}
           isMonthOverridden={overrideMonth !== null}
+          inMapView={viewMode === "map"}
           onSelectMonth={(month) => setOverrideMonth(month)}
           onFeedTestFile={(file) => processPhotoFile(file, false, null)}
           onDbChanged={async (notice) => {

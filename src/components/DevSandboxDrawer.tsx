@@ -37,6 +37,7 @@ interface DevSandboxDrawerProps {
   customSpecies: FlowerSpecies[];
   activeMonth: number;
   isMonthOverridden: boolean;
+  inMapView?: boolean;
   onSelectMonth: (month: number | null) => void;
   onFeedTestFile: (file: File) => Promise<void>;
   onDbChanged: (notice: string) => Promise<void>;
@@ -140,6 +141,7 @@ export function DevSandboxDrawer({
   customSpecies,
   activeMonth,
   isMonthOverridden,
+  inMapView = false,
   onSelectMonth,
   onFeedTestFile,
   onDbChanged,
@@ -355,7 +357,9 @@ export function DevSandboxDrawer({
           void fetchTestPhotos();
         }}
         title="打开 MC 创造模式开发者实验台（仅本地开发可见）"
-        className={`fixed right-3 bottom-20 z-30 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors sm:right-5 sm:bottom-5 ${
+        className={`fixed right-3 z-30 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors sm:top-auto sm:right-5 sm:bottom-5 ${
+          inMapView ? "top-[16.25rem]" : "bottom-20"
+        } ${
           isMonthOverridden
             ? "border-ochre bg-sheet text-ochre hover:bg-mount"
             : "border-line-strong bg-sheet/95 text-ink-muted hover:border-moss hover:text-ink"
